@@ -12,6 +12,8 @@
 
 **Monetise any API with one line of code.**
 
+**Needs:** Node.js 22.13+ (also Deno, Bun, Workers). The internet and a payment backend you run or use: Lightning, or Cashu or x402 instead. The demo uses a mock backend.
+
 ![toll-booth demo](demo/toll-booth-demo.gif)
 
 ### Try it now
