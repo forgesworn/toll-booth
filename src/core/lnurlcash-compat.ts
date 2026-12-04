@@ -191,6 +191,14 @@ export function isCurrentCertificate(certificate: string): boolean {
   return isCs1WithAmount(certificate.trim())
 }
 
+/** Parse a URL that is about to be changed. */
+function parseUrlForChange(input: string): URL {
+  const url = new URL(input)
+  // read the parsed URL back before changing any part of it
+  new URL(url.href)
+  return url
+}
+
 /**
  * A note URL for spend `k1`, in the canonical form for the certificate it
  * carries.
@@ -206,7 +214,7 @@ export function isCurrentCertificate(certificate: string): boolean {
  * described the previous spend, not this one.
  */
 export function noteUrlWith(noteUrl: string, k1: string, amountMsat: number, certificate?: string): string {
-  const url = new URL(noteUrl)
+  const url = parseUrlForChange(noteUrl)
   url.searchParams.delete('c')
   url.searchParams.delete('sig')
   url.searchParams.delete('amount')
@@ -344,7 +352,7 @@ const COMPRESSED_PUBKEY = /^0[23][0-9a-f]{64}$/i
  */
 export async function lookupNote(noteUrl: string, options: MintCallOptions): Promise<NoteInfo> {
   const k1 = requireK1(noteUrl)
-  const url = new URL(noteUrl)
+  const url = parseUrlForChange(noteUrl)
   url.searchParams.delete('c')
   url.searchParams.delete('sig')
   const body = await mintGet(url, options)
@@ -421,7 +429,7 @@ export async function rotateNote(
   const h = hashK1(newK1)
   let url: URL
   try {
-    url = new URL(callback)
+    url = parseUrlForChange(callback)
   } catch {
     throw new RotateError(new Error('The mint provided an invalid callback URL.'))
   }
@@ -467,7 +475,7 @@ export async function meltNote(
 ): Promise<{ verify?: string }> {
   let url: URL
   try {
-    url = new URL(callback)
+    url = parseUrlForChange(callback)
   } catch {
     throw new Error('The mint provided an invalid callback URL.')
   }
