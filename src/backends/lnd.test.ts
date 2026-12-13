@@ -16,6 +16,15 @@ describe('lndBackend', () => {
     expect(() => lndBackend({ url: 'https://localhost:8080' })).toThrow()
   })
 
+  it('keeps the router v2 hex preimage intact and rejects malformed success responses', async () => {
+    const backend = lndBackend({ url: 'https://localhost:8080', macaroon: 'aabbcc' })
+    for (const payment_preimage of [VALID_HASH, VALID_HASH_B64]) {
+      mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ result: { status: 'SUCCEEDED', payment_preimage } })))
+    }
+    await expect(backend.sendPayment!('lnbcrt')).resolves.toEqual({ preimage: VALID_HASH })
+    await expect(backend.sendPayment!('lnbcrt')).rejects.toThrow(/preimage/)
+  })
+
   it('creates an invoice', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,

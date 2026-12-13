@@ -3,6 +3,7 @@ import type { TollBoothCoreConfig } from './types.js'
 import { isTieredPricing, normalisePricing } from './payment-rail.js'
 import type { PaymentRail, PriceInfo, PricingEntry, PricingTable } from './payment-rail.js'
 
+export const openApiPath = '/openapi.json'
 export const cataloguePath = '/.well-known/toll-booth'
 export const receiptPath = cataloguePath + '/receipt'
 
@@ -83,7 +84,8 @@ export function pricingFromOpenApi(spec: Spec): PricingTable {
 }
 
 /** Add path metadata and missing 402 responses to a copy of an existing OpenAPI document. */
-export function withPaymentMetadata<T extends Spec>(spec: T, pricing: PricingTable) {
+export function withPaymentMetadata<T extends Spec>(spec: T, pricing: PricingTable,
+  options: { lightning?: boolean; dynamic?: boolean } = {}) {
   const paths = { ...spec.paths }
   for (const [path, entry] of Object.entries(pricing)) {
     check(path, entry)
@@ -93,8 +95,27 @@ export function withPaymentMetadata<T extends Spec>(spec: T, pricing: PricingTab
     for (const method of methods) {
       const op = item[method]
       if (!object(op)) continue
+      const { sats } = normalisePricing(tiers(entry).default)
+      const charge = options.lightning && sats !== undefined && method !== 'head'
+      const variable = options.dynamic || isTieredPricing(entry)
+      // Keep other methods declared by the operator. Replace any outdated
+      // Lightning charge when the caller explicitly supplies rail availability.
+      const current = op['x-payment-info']
+      const declared = object(current) ? (Array.isArray(current.offers) ? current.offers : [current]) : []
+      const offers = declared.filter(offer => !object(offer) || offer.method !== 'lightning' || offer.intent !== 'charge')
+      if (charge) offers.push({
+        method: 'lightning', intent: 'charge', currency: 'sat',
+        amount: variable ? null : String(sats),
+        description: variable ? 'Request a current Lightning quote' : 'Lightning payment per request',
+      })
+      const operation = { ...op }
+      if (options.lightning !== undefined) {
+        if (offers.length) operation['x-payment-info'] = { offers }
+        else delete operation['x-payment-info']
+      }
       updated[method] = {
-        ...op, ...(Object.hasOwn(op, 'x-toll-price') && { 'x-toll-price': entry }),
+        ...operation,
+        ...(Object.hasOwn(op, 'x-toll-price') && { 'x-toll-price': entry }),
         responses: { 402: { description: 'Payment required' }, ...(object(op.responses) ? op.responses : {}) },
       }
     }

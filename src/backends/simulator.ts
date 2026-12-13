@@ -1,5 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { bech32 } from '@scure/base'
 import type { LightningBackend } from '../types.js'
+
+/** Checksummed BOLT11 test data with a zero signature. No routable payment. */
+export function simulatedInvoice(amount: number, paymentHash: string, network = 'bcrt', timestamp = Math.floor(Date.now() / 1000)) {
+  const words = Array.from({ length: 7 }, (_, i) => Math.floor(timestamp / 32 ** (6 - i)) % 32)
+  const hash = bech32.toWords(Buffer.from(paymentHash, 'hex'))
+  return bech32.encode('ln' + network + String(BigInt(amount) * 10n) + 'n', [
+    ...words, 1, 1, 20, ...hash, ...Array<number>(104).fill(0),
+  ], false)
+}
 
 /** Local tests only. Simulated invoices cannot be paid on the Lightning network. */
 export function paymentSimulator(): LightningBackend & {
@@ -19,7 +29,7 @@ export function paymentSimulator(): LightningBackend & {
       const preimage = randomBytes(32)
       const paymentHash = createHash('sha256').update(preimage).digest('hex')
       invoices.set(paymentHash, { preimage: preimage.toString('hex'), paid: false })
-      return { bolt11: `simulated-${amount}-${paymentHash}`, paymentHash }
+      return { bolt11: simulatedInvoice(amount, paymentHash), paymentHash }
     },
     async checkInvoice(hash) {
       online()

@@ -64,13 +64,14 @@ async function proxyUpstream(
   req: Request,
   engineHeaders: Record<string, string>,
   timeoutMs = 30_000,
+  forwardBearer = false,
 ): Promise<Response> {
   const url = new URL(req.url)
   // Forward exactly the canonical path that was priced.
   const target = `${upstream}${canonicalPath}${url.search}`
   // Client-supplied X-Toll-* / X-Credit-Balance headers are stripped; only
   // the engine's verified values reach the upstream.
-  const headers = applyUpstreamTollHeaders(stripProxyRequestHeaders(req.headers), engineHeaders)
+  const headers = applyUpstreamTollHeaders(stripProxyRequestHeaders(req.headers, forwardBearer), engineHeaders)
 
   const init: RequestInit & { duplex?: string } = {
     method: req.method,
@@ -136,6 +137,8 @@ export interface WebStandardMiddlewareConfig {
   responseHeaders?: Record<string, string>
   /** Timeout in milliseconds for upstream proxy requests (default: 30000). */
   upstreamTimeout?: number
+  /** Explicit opt-in for upstream API authentication. */
+  forwardBearer?: boolean
   /**
    * Custom callback to extract client IP from the request.
    * Use this for platform-specific IP resolution (e.g. Cloudflare's
@@ -197,7 +200,7 @@ export function createWebStandardMiddleware(
     if (result.action === 'pass' || result.action === 'proxy') {
       try {
         const start = Date.now()
-        const res = await proxyUpstream(upstreamBase, canonicalPath, req, result.headers, upstreamTimeout)
+        const res = await proxyUpstream(upstreamBase, canonicalPath, req, result.headers, upstreamTimeout, config.forwardBearer)
         completeResponse(engine, result, res, start)
         const responseHeaders = stripProxyResponseHeaders(res.headers)
         for (const [key, value] of Object.entries(extraHeaders)) {

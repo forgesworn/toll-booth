@@ -81,6 +81,7 @@ export interface RailVerifyResult {
    * rejects per-request settlements where amountPaid is below the route price.
    */
   amountPaid?: number
+  challengeId?: string
   /**
    * Caveat values forwarded to the upstream as `X-Toll-Caveat-<Key>`.
    * Keys must match `[A-Za-z0-9_]+`; others are dropped.
@@ -108,7 +109,7 @@ export interface PaymentRail {
   mintHosts?: readonly string[]
   /** Returns true if this rail can generate a challenge for the given price. */
   canChallenge?(price: PriceInfo): boolean
-  challenge(route: string, price: PriceInfo): Promise<ChallengeFragment>
+  challenge(route: string, price: PriceInfo, method?: string): Promise<ChallengeFragment>
   detect(req: TollBoothRequest): boolean
   /**
    * Verify a credential. `price` is the resolved route price; rails that

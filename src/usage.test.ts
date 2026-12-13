@@ -23,7 +23,7 @@ it('separates cents, counts a payment once across restarts and reconciles actual
   const txHash = hex()
   const open = () => new Booth({
     ...config, persistStats: true, dbPath, onPayment,
-    x402: { network: 'base', receiverAddress: 'test', facilitator: {
+    x402: { network: 'base', receiverAddress: '0x' + '3'.repeat(40), facilitator: {
       verify: async () => ({ valid: true, txHash, amount: 50, sender: 'test' }),
     } },
   })

@@ -1,11 +1,11 @@
 # toll-booth
 
-> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
+> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
 
 Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @forgesworn/toll-booth demo` locally with simulated payments.
 
 - Use new Booth({ adapter: 'express', backend, pricing, upstream }) and app.use(booth.middleware). For Web Standard use adapter: 'web-standard'. Use createTollBooth from the main package and createHonoTollBooth from @forgesworn/toll-booth/hono.
-- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 or the IETF Payment draft. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
+- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 v2 or MPP Lightning charges. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
 - For LNURLcash set lnurlcash.mints to accepted hosts. Store rotated notes securely with onNoteReceived. Never replay a spent X-LNURLcash note.
 - Enable discovery: true for GET /.well-known/toll-booth and receipts: true for private receipt lookup. Keep X-Receipt-Token secret. Use pricingFromOpenApi for literal x-toll-price paths.
 - Use paymentSimulator() and memoryStorage() only in tests. For real credits use durable storage and a persistent random 32-byte root key encoded as hex.
@@ -25,7 +25,7 @@ Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @fo
 - [Accept Cashu in one request with xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md)
 - [Accept LNURLcash bearer notes](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md)
 - [Price an API in USDC with x402](https://forgesworn.github.io/toll-booth/payments/x402.md)
-- [Use the IETF Payment draft with Lightning](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md)
+- [Accept MPP Lightning charges](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md)
 - [L402, Cashu, LNURLcash or x402?](https://forgesworn.github.io/toll-booth/guides/payment-methods.md)
 - [Charge for Ollama inference by token](https://forgesworn.github.io/toll-booth/guides/inference.md)
 - [Gate an API on Cloudflare Workers](https://forgesworn.github.io/toll-booth/guides/workers.md)

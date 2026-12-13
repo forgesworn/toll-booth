@@ -477,6 +477,10 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   `)
   const getReceipt = db.prepare('SELECT * FROM payment_receipts WHERE id = ?')
   const pending = db.prepare("SELECT * FROM payment_receipts WHERE status = 'pending' ORDER BY createdAt")
+  db.exec('CREATE TABLE IF NOT EXISTS payment_challenges (id TEXT PRIMARY KEY, payment_hash TEXT NOT NULL, expires_at INTEGER NOT NULL)')
+  const putChallenge = db.prepare('INSERT OR IGNORE INTO payment_challenges (id, payment_hash, expires_at) VALUES (?, ?, ?)')
+  const getChallenge = db.prepare('SELECT payment_hash FROM payment_challenges WHERE id = ? AND expires_at > ?')
+  const pruneChallenges = db.prepare('DELETE FROM payment_challenges WHERE expires_at <= ?')
   const pruneReceipts = db.prepare("DELETE FROM payment_receipts WHERE status = 'final' AND createdAt < ?")
 
   return {
@@ -485,6 +489,10 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       put: record => { putReceipt.run(record) },
       get: id => getReceipt.get(id) as ReceiptRecord | undefined,
       pending: () => pending.all() as ReceiptRecord[],
+    },
+    paymentChallenges: {
+      put(id, hash, expiresAt) { putChallenge.run(id, hash, expiresAt) },
+      get(id) { return (getChallenge.get(id, Date.now()) as { payment_hash: string } | undefined)?.payment_hash },
     },
     invoiceRoutes: {
       get(hash) { return (getOwner.get(hash) as { owner: string } | undefined)?.owner },
@@ -627,6 +635,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     },
 
     pruneExpiredInvoices(maxAgeMs: number): number {
+      pruneChallenges.run(Date.now())
       const maxAgeSecs = Math.floor(maxAgeMs / 1000)
       const result = stmtPruneInvoices.run(maxAgeSecs)
       return result.changes

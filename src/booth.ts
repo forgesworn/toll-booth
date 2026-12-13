@@ -182,6 +182,7 @@ export class Booth<A extends AdapterType = AdapterType> {
       const shared = {
         hmacSecret,
         realm: config.ietfPayment.realm,
+        header: config.ietfPayment.header,
         backend: config.backend,
         storage: this.storage,
         description: config.ietfPayment.description,
@@ -211,6 +212,7 @@ export class Booth<A extends AdapterType = AdapterType> {
       freeTier: config.freeTier,
       strictPricing: config.strictPricing,
       discovery: config.discovery,
+      openApi: config.openApi,
       receipts: config.receipts,
       resolvePrice: config.resolvePrice,
       measureCost: config.measureCost,
@@ -254,6 +256,7 @@ export class Booth<A extends AdapterType = AdapterType> {
 
     const adapterConfig = {
       engine: this.engine,
+      forwardBearer: config.ietfPayment?.header === 'Payment-Authorization' && config.ietfPayment.forwardBearer === true,
       upstream,
       trustProxy: config.trustProxy,
       trustedProxies: config.trustedProxies,

@@ -1,5 +1,8 @@
 // src/storage/sqlite.test.ts
 import { describe, it, expect, afterEach } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { sqliteStorage } from './sqlite.js'
 import type { StorageBackend } from './interface.js'
 
@@ -385,4 +388,24 @@ describe('sqliteStorage session settlement', () => {
     storage.recordSessionRefund!('s1', 'd'.repeat(64))
     expect(storage.getSession('s1')?.refundPreimage).toBe('d'.repeat(64))
   })
+})
+
+it('keeps issued Lightning challenges across restarts and ignores expired ones', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'booth-challenges-'))
+  const path = join(dir, 'payments.sqlite')
+  try {
+    const hash = 'f'.repeat(64)
+    const first = sqliteStorage({ path })
+    try {
+      first.paymentChallenges!.put('current', hash, Date.now() + 60000)
+      first.paymentChallenges!.put('expired', hash, Date.now() - 1)
+    } finally { first.close() }
+    const second = sqliteStorage({ path })
+    try {
+      expect(second.paymentChallenges!.get('current')).toBe(hash)
+      expect(second.paymentChallenges!.get('expired')).toBeUndefined()
+      second.pruneExpiredInvoices(1000)
+      expect(second.paymentChallenges!.get('current')).toBe(hash)
+    } finally { second.close() }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

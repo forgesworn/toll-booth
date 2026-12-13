@@ -1,3 +1,4 @@
+import { simulatedInvoice } from '../backends/simulator.js'
 // src/adapters/response-headers.test.ts
 //
 // Engine result headers that are meant for the client (an IETF Payment
@@ -47,11 +48,11 @@ afterAll(async () => {
 function sessionEngine(chargeRailFirst = false): { engine: TollBoothEngine; openCredential: () => Promise<string> } {
   const invoices = new Map<string, string>()
   const backend: LightningBackend = {
-    async createInvoice() {
+    async createInvoice(amountSats: number) {
       const preimage = randomBytes(32).toString('hex')
       const paymentHash = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
       invoices.set(paymentHash, preimage)
-      return { bolt11: `lnbc1test${paymentHash.slice(0, 16)}`, paymentHash }
+      return { bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'), paymentHash }
     },
     async checkInvoice(paymentHash: string) {
       const preimage = invoices.get(paymentHash)

@@ -1,21 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import { Wallet, getTokenMetadata, sumProofs } from '@cashu/cashu-ts'
+import { PaymentRequest, Wallet, getTokenMetadata, sumProofs } from '@cashu/cashu-ts'
 import type { TollBoothRequest } from './types.js'
 import type { PaymentRail, PriceInfo, ChallengeFragment, RailVerifyResult, Currency } from './payment-rail.js'
 import type { XCashuConfig } from '../types.js'
 import type { StorageBackend } from '../storage/interface.js'
 
 const FAIL: RailVerifyResult = { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
-
-/**
- * Encode a NUT-18-style payment request for the X-Cashu header.
- * Simplified JSON encoding — full CBOR encoding can be added later
- * if cashu-ts exposes a PaymentRequest builder.
- */
-function encodePaymentRequest(amount: number, unit: Currency, mints: string[]): string {
-  const payload = JSON.stringify({ a: amount, u: unit, m: mints })
-  return 'creqA' + Buffer.from(payload).toString('base64url')
-}
 
 export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend): PaymentRail {
   const unit: Currency = config.unit ?? 'sat'
@@ -55,7 +45,9 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
 
     async challenge(_route: string, price: PriceInfo): Promise<ChallengeFragment> {
       const amount = quote(price)!
-      const encoded = encodePaymentRequest(amount, unit, mintUrls)
+      const encoded = config.legacyJson
+        ? 'creqA' + Buffer.from(JSON.stringify({ a: amount, u: unit, m: mintUrls })).toString('base64url')
+        : new PaymentRequest(undefined, undefined, amount, unit, mintUrls).toEncodedCreqA()
       return {
         headers: { 'X-Cashu': encoded },
         body: {
@@ -75,6 +67,7 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
       let decoded
       try {
         decoded = getTokenMetadata(header)
+        if (price && decoded.amount.toNumber() < quote(price)!) return FAIL
       } catch {
         return FAIL
       }

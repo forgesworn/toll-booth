@@ -11,7 +11,7 @@ import { canonicalisePath } from './request-path.js'
 import type { Currency, PriceInfo, PricingEntry, TieredPricing } from './payment-rail.js'
 import { deriveIpHashKey, hashIp } from './types.js'
 import { assertValidRootKey } from '../macaroon.js'
-import { cataloguePath, receiptPath, priceCatalogue, validPrice } from './discovery.js'
+import { cataloguePath, openApiPath, receiptPath, priceCatalogue, validPrice, withPaymentMetadata } from './discovery.js'
 import { isTollHeader, stripProxyRequestHeaders } from '../adapters/proxy-headers.js'
 import type { TollBoothRequest, TollBoothResult, TollBoothCoreConfig, ReconcileResult } from './types.js'
 
@@ -110,6 +110,11 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       serviceName: config.serviceName,
     }),
   ]
+  if (config.openApi && !config.openApi.openapi.startsWith('3.1.')) throw new Error('Expected OpenAPI 3.1')
+  const openApi = config.openApi && withPaymentMetadata(config.openApi, config.pricing, {
+    lightning: rails.some(rail => rail.type === 'ietf-payment'),
+    dynamic: !!(config.resolvePrice || config.measureCost),
+  })
   // Normalise pricing keys so path variants (trailing/duplicate slashes,
   // dot segments, encoded unreserved characters, letter case) resolve to the
   // configured route. Keys that collide after normalisation are ambiguous
@@ -118,7 +123,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
   const pricingKeySources = new Map<string, string>()
   for (const [route, entry] of Object.entries(config.pricing ?? {})) {
     const key = pricingKey(route)
-    if ((config.discovery && key === cataloguePath) || (config.receipts && key === receiptPath)) {
+    if ((openApi && key === openApiPath) || (config.discovery && key === cataloguePath) || (config.receipts && key === receiptPath)) {
       throw new Error('Route reserved for payment metadata: ' + route)
     }
     const existing = pricingKeySources.get(key)
@@ -213,9 +218,12 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
         }
       }
 
-      if (((config.discovery && priceKey === cataloguePath) || (journal && priceKey === receiptPath)) &&
+      if (((openApi && priceKey === openApiPath) || (config.discovery && priceKey === cataloguePath) || (journal && priceKey === receiptPath)) &&
           req.method !== 'GET' && req.method !== 'HEAD') {
         return { action: 'challenge', status: 400, headers: {}, body: { error: 'Read-only endpoint' } }
+      }
+      if (openApi && priceKey === openApiPath) {
+        return { action: 'respond', status: 200, headers: {}, body: openApi }
       }
       if (config.discovery && priceKey === cataloguePath) {
         return { action: 'respond', status: 200, headers: {}, body: priceCatalogue(config, rails) }
@@ -244,7 +252,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
           }
         }
 
-        const challengeHeaders: Record<string, string> = {}
+        const challengeHeaders: Record<string, string> = { 'Cache-Control': 'no-store' }
         const challengeBody: Record<string, unknown> = {}
 
         // HEAD requests return a lightweight price probe without creating
@@ -263,7 +271,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
 
         for (const rail of rails) {
           if (rail.canChallenge && !rail.canChallenge(normalisedPrice)) continue
-          const fragment = await rail.challenge(path, normalisedPrice)
+          const fragment = await rail.challenge(path, normalisedPrice, req.method)
           // Multi-value merge: concatenate WWW-Authenticate values (RFC 9110 §11.6.1)
           for (const [key, value] of Object.entries(fragment.headers)) {
             if (key === 'WWW-Authenticate' && challengeHeaders[key]) {
@@ -305,7 +313,8 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
             hints.push('L402: Pay the invoice, then send \u2014 Authorization: L402 <macaroon>:<preimage>')
           }
           if (activeTypes.includes('ietf-payment')) {
-            hints.push('IETF Payment: Pay the invoice, then send \u2014 Authorization: Payment <base64url credential>')
+            const charge = challengeBody.ietf_payment as { header?: string } | undefined
+            hints.push('IETF Payment: Pay the invoice, then send \u2014 ' + (charge?.header ?? 'Authorization') + ': Payment <base64url credential>')
           }
           if (activeTypes.includes('x402')) {
             hints.push('x402: Sign the payment, then send \u2014 PAYMENT-SIGNATURE header')
@@ -519,12 +528,13 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
               }
             }
 
-            // IETF Payment auth: inject Payment-Receipt header (draft-ryan-httpauth-payment-01 §5)
+            // IETF Payment auth: inject Payment-Receipt header (draft-httpauth-payment-01)
             if (rail.type === 'ietf-payment' && result.paymentId) {
               const { buildReceiptHeader } = await import('./ietf-payment.js')
               headers['Payment-Receipt'] = buildReceiptHeader({
                 method: 'lightning',
                 reference: result.paymentId,
+                challengeId: result.challengeId,
               })
               headers['Cache-Control'] = 'private'
             }

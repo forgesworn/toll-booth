@@ -1,3 +1,4 @@
+import { simulatedInvoice } from '../backends/simulator.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,7 +23,7 @@ const config = {
 }
 const req = { path: '/api', tier: 'premium', method: 'GET', headers: {}, ip: '127.0.0.1' }
 const backend = {
-  createInvoice: async () => ({ bolt11: 'lnfixture', paymentHash: hex() }),
+  createInvoice: async (amount: number) => { const paymentHash = hex(); return { bolt11: simulatedInvoice(amount, paymentHash), paymentHash } },
   checkInvoice: async () => ({ paid: false }),
 }
 
@@ -81,7 +82,7 @@ it('uses the requested tier for probes, all per-request quotations and free cred
   const rails = [
     createLnurlcashRail({ mints: ['mint.example.com'] }, storage),
     createIETFPaymentRail({ backend, storage, realm: 'test', hmacSecret: hex() }),
-    createX402Rail({ network: 'base', receiverAddress: 'test', facilitator: { verify: vi.fn() } }),
+    createX402Rail({ network: 'base', receiverAddress: '0x' + '3'.repeat(40), facilitator: { verify: vi.fn() } }),
   ]
   const engine = createTollBooth({ ...config, storage, rails })
   expect(await engine.handle({ ...req, method: 'HEAD' })).toMatchObject({

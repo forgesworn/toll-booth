@@ -417,7 +417,7 @@ describe('x402 X-Payment header size limit', () => {
   it('rejects X-Payment headers exceeding 4KB', async () => {
     const { createX402Rail } = await import('./x402-rail.js')
     const rail = createX402Rail({
-      receiverAddress: '0x1234',
+      receiverAddress: '0x' + '3'.repeat(40),
       network: 'base-sepolia',
       facilitator: { verify: vi.fn() },
     })
@@ -564,7 +564,7 @@ describe('x402 settlement secret is not the txHash', () => {
     const txHash = 'abc123def456'
 
     const rail = createX402Rail({
-      receiverAddress: '0x1234',
+      receiverAddress: '0x' + '3'.repeat(40),
       network: 'base-sepolia',
       facilitator: {
         verify: vi.fn().mockResolvedValue({ valid: true, txHash, amount: 100 }),

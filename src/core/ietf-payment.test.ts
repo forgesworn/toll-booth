@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest'
+import { simulatedInvoice } from '../backends/simulator.js'
+import { describe, it, expect, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { computeChallengeId, verifyChallengeId, encodeJCS, createIETFPaymentRail, buildReceiptHeader } from './ietf-payment.js'
 import type { IETFChallengeParams } from './ietf-payment.js'
@@ -16,7 +17,7 @@ function knownHashBackend(): { backend: LightningBackend; preimage: string; paym
     paymentHash,
     backend: {
       async createInvoice(amountSats: number) {
-        return { bolt11: `lnbc${amountSats}n1mock`, paymentHash }
+        return { bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'), paymentHash }
       },
       async checkInvoice() {
         return { paid: true, preimage: preimage.toString('hex') }
@@ -333,10 +334,11 @@ describe('IETF Payment rail — verify', () => {
       realm: 'api.example.com',
       backend,
       storage: memoryStorage(),
-      challengeExpirySecs: -1,
+      challengeExpirySecs: 1,
     })
 
     const fragment = await rail.challenge('/api/route', { sats: 100 })
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000)
     const encoded = buildCredential(fragment.headers['WWW-Authenticate'], preimage)
 
     const result = await Promise.resolve(rail.verify({
@@ -345,6 +347,7 @@ describe('IETF Payment rail — verify', () => {
       ip: '127.0.0.1',
     }))
 
+    now.mockRestore()
     expect(result.authenticated).toBe(false)
   })
 

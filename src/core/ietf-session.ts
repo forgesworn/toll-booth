@@ -13,7 +13,7 @@ import type { LightningBackend, SessionConfig } from '../types.js'
 import type { PaymentRail, PriceInfo, ChallengeFragment, RailVerifyResult } from './payment-rail.js'
 import type { TollBoothRequest } from './types.js'
 import {
-  computeChallengeId,
+  computeChallengeId, checkedInvoice, paymentChallengeHeader, paymentCredential, validatePaymentConfig,
   verifyChallengeId,
   encodeJCS,
 } from './ietf-payment.js'
@@ -90,6 +90,7 @@ type SessionPayload =
 // --- Session rail config ---
 
 export interface IETFSessionRailConfig {
+  header?: 'Payment-Authorization'
   /** 64-char hex secret for HMAC challenge binding (same as charge rail). */
   hmacSecret: string
   /** Protection space (e.g. 'api.example.com'). */
@@ -138,6 +139,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
   getSessionByBearer(token: string): Session | null
 } {
   assertValidRootKey(config.hmacSecret, 'hmacSecret')
+  validatePaymentConfig(config)
   const { hmacSecret, realm, backend, storage, description } = config
   if (!backend.sendPayment) {
     throw new Error('Session intent requires a Lightning backend that supports sendPayment() for refunds')
@@ -255,7 +257,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
     },
 
     detect(req: TollBoothRequest): boolean {
-      const auth = req.headers.authorization ?? req.headers.Authorization ?? ''
+      const auth = paymentCredential(req, config.header)
       if (!/^Payment\s/i.test(auth)) return false
       // Distinguish session from charge: check if payload has session action
       const token = auth.replace(/^Payment\s+/i, '')
@@ -272,6 +274,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       const depositSats = Math.min(Math.max(price.sats!, config.session.depositSats ?? 0), maxDepositSats)
       const invoice = await backend.createInvoice(depositSats, `${label}: session deposit for ${route}`)
 
+      const { network, expires } = checkedInvoice(invoice, depositSats, DEFAULT_CHALLENGE_EXPIRY_SECS)
       const ttlSecs = Math.floor(maxDurationMs / 1000)
       const sessionRequest: SessionChallengeRequest = {
         method: 'lightning',
@@ -282,14 +285,13 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
           currency: 'sat',
           invoice: invoice.bolt11,
           paymentHash: invoice.paymentHash,
-          network: 'mainnet',
+          network,
         },
         ttl: ttlSecs,
         returnInvoiceRequired: true,
       }
 
       const requestEncoded = encodeJCS(sessionRequest as unknown as Record<string, unknown>)
-      const expires = new Date(Date.now() + DEFAULT_CHALLENGE_EXPIRY_SECS * 1000).toISOString()
 
       const challengeParams: IETFChallengeParams = {
         realm,
@@ -297,29 +299,20 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
         intent: 'session',
         request: requestEncoded,
         expires,
+        ...(config.header && { header: config.header }),
         ...(description && { description }),
       }
 
       const id = computeChallengeId(hmacSecret, challengeParams)
 
-      const parts = [
-        `id="${id}"`,
-        `realm="${realm}"`,
-        `method="lightning"`,
-        `intent="session"`,
-        `request="${requestEncoded}"`,
-        `expires="${expires}"`,
-      ]
-      if (description) parts.push(`description="${description}"`)
-
       return {
         headers: {
-          'WWW-Authenticate': `Payment ${parts.join(', ')}`,
+          'WWW-Authenticate': paymentChallengeHeader(id, challengeParams),
         },
         body: {
           ietf_session: {
             scheme: 'Payment',
-            description: 'Deposit-based session (IETF standard, streaming)',
+            description: 'Lightning session deposit (toll-booth extension)',
             method: 'lightning',
             intent: 'session',
             payment_hash: invoice.paymentHash,
@@ -331,7 +324,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
     },
 
     async verify(req: TollBoothRequest, price?: PriceInfo): Promise<RailVerifyResult> {
-      const auth = req.headers.authorization ?? req.headers.Authorization ?? ''
+      const auth = paymentCredential(req, config.header)
       const token = auth.replace(/^Payment\s+/i, '')
 
       let credential: IETFCredential
@@ -372,12 +365,13 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
 
       // --- Open, top-up, close require challenge verification ---
       const challenge = credential.challenge
-      if (typeof challenge?.id !== 'string' || challenge.realm !== realm || challenge.method !== 'lightning' || challenge.intent !== 'session' || !challenge.request) {
+      if (typeof challenge?.id !== 'string' || challenge.header !== config.header || challenge.realm !== realm || challenge.method !== 'lightning' || challenge.intent !== 'session' || !challenge.request) {
         return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
       }
 
       // Verify HMAC binding
       const params: IETFChallengeParams = {
+        header: challenge.header,
         realm: challenge.realm,
         method: challenge.method,
         intent: challenge.intent,
@@ -394,7 +388,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       // Check challenge expiry
       if (challenge.expires) {
         const expiresAt = new Date(challenge.expires).getTime()
-        if (isNaN(expiresAt) || Date.now() > expiresAt) {
+        if (isNaN(expiresAt) || Date.now() >= expiresAt) {
           return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
         }
       }

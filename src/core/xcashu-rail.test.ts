@@ -145,6 +145,7 @@ describe('xcashu-rail verify (mocked)', () => {
 
     // Default: valid decoded token from accepted mint
     mockGetTokenMetadata.mockReturnValue({
+      amount: { toNumber: () => 10 },
       mint: 'https://mint.example.com',
       unit: 'sat',
       proofs: [{ amount: 10, id: 'key1', C: 'sig1', secret: 's1' }],
@@ -158,6 +159,12 @@ describe('xcashu-rail verify (mocked)', () => {
     MockWallet.mockImplementation(function (this: any) {
       Object.assign(this, mockWalletInstance)
     })
+  })
+
+  it('rejects a short payment before contacting the mint or swapping proofs', async () => {
+    const rail = createXCashuRail(config)
+    expect((await rail.verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }), { sats: 11 })).authenticated).toBe(false)
+    expect(MockWallet).not.toHaveBeenCalled()
   })
 
   it('verify success path returns authenticated with credit', async () => {

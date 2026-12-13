@@ -28,7 +28,7 @@ async function request(app: express.Express, path: string, options: RequestInit 
   const { createServer } = await import('node:http')
   return new Promise((resolve, reject) => {
     const server = createServer(app)
-    server.listen(0, () => {
+    server.listen(0, '127.0.0.1', () => {
       const addr = server.address() as { port: number }
       fetch(`http://127.0.0.1:${addr.port}${path}`, options)
         .then(resolve)
@@ -210,7 +210,7 @@ describe('Express adapter', () => {
         res.end(Buffer.concat(chunks))
       })
     })
-    await new Promise<void>((r) => upstream.listen(0, r))
+    await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
     const upstreamPort = (upstream.address() as { port: number }).port
 
     const backend = mockBackend()
@@ -269,7 +269,7 @@ describe('Express adapter', () => {
         res.writeHead(200, headers)
         res.end('ok')
       })
-      await new Promise<void>((r) => upstream.listen(0, r))
+      await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
       const port = (upstream.address() as { port: number }).port
       return { port, close: () => upstream.close() }
     }
@@ -517,7 +517,7 @@ describe('Express adapter', () => {
         res.writeHead(200, { 'Content-Type': 'text/plain' })
         res.end('ok')
       })
-      await new Promise<void>((r) => upstream.listen(0, r))
+      await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
       const port = (upstream.address() as { port: number }).port
       return { port, close: () => upstream.close(), receivedHeaders: () => lastHeaders }
     }

@@ -28,12 +28,12 @@ export function isTollHeader(name: string): boolean {
 }
 
 // Bearer notes, signed payments and session tokens belong only to the payment boundary.
-export const paymentHeaders = ['x-lnurlcash', 'x-cashu', 'x-payment', 'payment-signature', 'x-session-token', 'x-receipt-token', 'x-payment-receipt']
+export const paymentHeaders = ['payment-authorization', 'payment-response', 'payment-receipt', 'x-lnurlcash', 'x-cashu', 'x-payment', 'payment-signature', 'x-session-token', 'x-receipt-token', 'x-payment-receipt']
 
-export function stripProxyRequestHeaders(source: HeaderSource): Headers {
+export function stripProxyRequestHeaders(source: HeaderSource, forwardBearer = false): Headers {
   const headers = new Headers(source)
   const disallowed = collectDisallowedHeaders(headers)
-  disallowed.add('authorization')
+  if (!forwardBearer || !/^Bearer [^,\s]+$/i.test(headers.get('authorization') ?? '')) disallowed.add('authorization')
   for (const name of paymentHeaders) disallowed.add(name)
   disallowed.add('host')
   headers.forEach((_value, name) => {
@@ -73,7 +73,7 @@ export function clientResponseHeaders(engineHeaders: Record<string, string>): Re
 
 export function stripProxyResponseHeaders(source: HeaderSource): Headers {
   const headers = new Headers(source)
-  for (const name of ['x-toll-cost', 'x-receipt-token', 'x-payment-receipt']) headers.delete(name)
+  for (const name of ['payment-authorization', 'payment-response', 'payment-receipt', 'x-toll-cost', 'x-receipt-token', 'x-payment-receipt']) headers.delete(name)
   const disallowed = collectDisallowedHeaders(headers)
 
   for (const name of disallowed) {

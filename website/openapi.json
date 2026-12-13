@@ -7,6 +7,11 @@
       "x-toll-price": 10,
       "get": {
         "operationId": "getForecast",
+        "x-payment-info": {
+          "offers": [
+            { "method": "lightning", "intent": "charge", "amount": "10", "currency": "sat", "description": "Illustrative Lightning quote for one forecast" }
+          ]
+        },
         "responses": {
           "200": { "description": "Forecast delivered" },
           "402": {

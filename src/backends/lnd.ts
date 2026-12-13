@@ -113,9 +113,12 @@ export function lndBackend(config: LndConfig): LightningBackend {
           continue // skip malformed JSON lines (network truncation)
         }
         if (entry.result?.status === 'SUCCEEDED' && entry.result.payment_preimage) {
-          return {
-            preimage: Buffer.from(entry.result.payment_preimage, 'base64').toString('hex'),
+          // Router v2 returns a hex string. The v1 invoice API uses base64 bytes.
+          const preimage = entry.result.payment_preimage
+          if (typeof preimage !== 'string' || !/^[0-9a-f]{64}$/i.test(preimage)) {
+            throw new Error('LND sendPayment: invalid payment preimage')
           }
+          return { preimage: preimage.toLowerCase() }
         }
         if (entry.result?.status === 'FAILED') {
           throw new Error('LND sendPayment: payment failed')

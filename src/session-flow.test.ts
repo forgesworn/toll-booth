@@ -1,3 +1,4 @@
+import { simulatedInvoice } from './backends/simulator.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { describe, it, expect, vi } from 'vitest'
 import { Booth } from './booth.js'
@@ -11,11 +12,11 @@ const config = {
 function setup() {
   const invoices = new Map<string, string>()
   const backend = {
-    async createInvoice() {
+    async createInvoice(amountSats: number) {
       const preimage = randomBytes(32)
       const paymentHash = createHash('sha256').update(preimage).digest('hex')
       invoices.set(paymentHash, preimage.toString('hex'))
-      return { bolt11: 'lnfixture', paymentHash }
+      return { bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'), paymentHash }
     },
     checkInvoice: async () => ({ paid: false }),
     sendPayment: vi.fn(),
@@ -32,14 +33,14 @@ describe('Booth sessions', () => {
     expect(() => new Booth({ ...config, storage, backend, ietfSession: { sessionPruneIntervalMs: 0 } })).toThrow()
   })
 
-  it('opens, uses, tops up and closes without proxying the close or charging a closed session', async () => {
+  it.each([undefined, 'Payment-Authorization'] as const)('opens, uses, tops up and closes a session (header %s)', async header => {
     const { storage, backend, invoices } = setup()
     const upstream = vi.fn(async () => new Response('result'))
     vi.stubGlobal('fetch', upstream)
-    const booth = new Booth({ ...config, storage, backend })
+    const booth = new Booth({ ...config, storage, backend, ietfPayment: { ...config.ietfPayment, header } })
     const send = (payload?: object, challenge?: object) => {
       const headers = new Headers()
-      if (payload) headers.set('Authorization', 'Payment ' + Buffer.from(JSON.stringify({ challenge, payload })).toString('base64url'))
+      if (payload) headers.set(header ?? 'Authorization', 'Payment ' + Buffer.from(JSON.stringify({ challenge, payload })).toString('base64url'))
       return booth.middleware(new Request('https://test/read', { headers }))
     }
     async function quote() {

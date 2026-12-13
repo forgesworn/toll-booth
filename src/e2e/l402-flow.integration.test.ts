@@ -155,4 +155,30 @@ describe.skipIf(!hasCredentials)('L402 end-to-end flow', () => {
     expect(r2.status).toBe(200)
     expect(Number(r2.headers.get('X-Credit-Balance'))).toBe(980)
   }, 60_000)
+
+  it('pays an MPP charge on regtest once with independent app authentication', async () => {
+    const charge = new Booth({
+      adapter: 'web-standard', backend: lndBackend({ url: aliceUrl!, macaroon: aliceMacaroon! }),
+      upstream: 'http://127.0.0.1:' + upstreamPort, storage: memoryStorage(), pricing: { '/data': 10 },
+      ietfPayment: { realm: 'api.test', header: 'Payment-Authorization', forwardBearer: true },
+    })
+    try {
+      const call = (headers: Record<string, string> = {}) => charge.middleware(new Request('https://api.test/data', { headers }))
+      const response = await call()
+      const auth = response.headers.get('www-authenticate')!.split(', Payment ').pop()!
+      const challenge = Object.fromEntries([...auth.matchAll(/(\w+)="([^"]+)"/g)].map(m => [m[1], m[2]]))
+      const request = JSON.parse(Buffer.from(challenge.request, 'base64url').toString())
+      expect(request).toMatchObject({ amount: '10', currency: 'sat', methodDetails: { network: 'regtest' } })
+      expect(request.methodDetails.invoice).toMatch(/^lnbcrt/)
+      const bob = lndBackend({ url: bobUrl!, macaroon: bobMacaroon! })
+      const { preimage } = await bob.sendPayment!(request.methodDetails.invoice)
+      const credential = 'Payment ' + Buffer.from(JSON.stringify({ challenge, payload: { preimage } })).toString('base64url')
+      const headers = { Authorization: 'Bearer demo', 'Payment-Authorization': credential }
+      const paid = await call(headers)
+      expect(paid.status).toBe(200)
+      expect(JSON.parse(Buffer.from(paid.headers.get('Payment-Receipt')!, 'base64url').toString()))
+        .toMatchObject({ status: 'success', reference: request.methodDetails.paymentHash, challengeId: challenge.id })
+      expect((await call(headers)).status).toBe(402)
+    } finally { charge.close() }
+  }, 60_000)
 })

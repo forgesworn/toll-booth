@@ -1,3 +1,4 @@
+import { simulatedInvoice } from '../backends/simulator.js'
 import { describe, it, expect } from 'vitest'
 import { createHash } from 'node:crypto'
 import { createTollBooth } from './toll-booth.js'
@@ -17,7 +18,7 @@ const rootKey = 'b'.repeat(64)
 function backend(): LightningBackend {
   return {
     async createInvoice(amountSats: number) {
-      return { bolt11: `lnbc${amountSats}n1mock`, paymentHash }
+      return { bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'), paymentHash }
     },
     async checkInvoice() {
       return { paid: true, preimage: preimage.toString('hex') }
