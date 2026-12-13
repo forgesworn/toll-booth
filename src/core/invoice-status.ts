@@ -1,4 +1,5 @@
 // src/core/invoice-status.ts
+import { invoiceSecret } from './cashu-redeem.js'
 import type { LightningBackend, CreditTier } from '../types.js'
 import type { StorageBackend } from '../storage/interface.js'
 import { renderPaymentPage, renderErrorPage } from '../payment-page.js'
@@ -27,29 +28,21 @@ export async function handleInvoiceStatus(
     return { found: false, paid: false }
   }
 
-  // In Cashu-only mode (no backend), check settlement status from storage
-  if (!deps.backend) {
-    const settled = deps.storage.isSettled(paymentHash)
-    return {
-      found: true,
-      paid: settled,
-      tokenSuffix: settled ? deps.storage.getSettlementSecret(paymentHash) : undefined,
-      invoice,
-    }
+  // A Cashu payment settles locally even if the Lightning invoice stays unpaid.
+  // Prefer a Lightning preimage when available, including for older clients.
+  let preimage: string | undefined
+  let paid = false
+  if (deps.backend) {
+    try {
+      const status = await deps.backend.checkInvoice(paymentHash)
+      paid = status.paid
+      if (paid) preimage = status.preimage
+    } catch { /* Local settlement is still authoritative during a backend outage. */ }
   }
-
-  try {
-    const status = await deps.backend.checkInvoice(paymentHash)
-    return {
-      found: true,
-      paid: status.paid,
-      preimage: status.preimage,
-      tokenSuffix: status.preimage ?? (status.paid ? deps.storage.getSettlementSecret(paymentHash) : undefined),
-      invoice,
-    }
-  } catch {
-    // Backend temporarily unreachable; report as unpaid so the client keeps polling
-    return { found: true, paid: false, invoice }
+  const settled = deps.storage.isSettled(paymentHash)
+  return {
+    found: true, paid: paid || settled, invoice, preimage,
+    tokenSuffix: preimage ?? (settled ? invoiceSecret(deps.storage, paymentHash) : undefined),
   }
 }
 
@@ -63,9 +56,7 @@ export async function renderInvoiceStatusHtml(
   statusToken?: string,
 ): Promise<{ html: string; status: number }> {
   try {
-    const invoice = statusToken
-      ? deps.storage.getInvoiceForStatus(paymentHash, statusToken)
-      : undefined
+    const { invoice, paid, preimage, tokenSuffix } = await handleInvoiceStatus(deps, paymentHash, statusToken)
     if (!invoice) {
       return {
         html: renderErrorPage({
@@ -76,20 +67,8 @@ export async function renderInvoiceStatusHtml(
       }
     }
 
-    let status: { paid: boolean; preimage?: string }
-    try {
-      status = deps.backend
-        ? await deps.backend.checkInvoice(paymentHash)
-        : { paid: deps.storage.isSettled(paymentHash), preimage: undefined }
-    } catch {
-      // Backend temporarily unreachable; render as unpaid so the client keeps polling
-      status = { paid: false, preimage: undefined }
-    }
     const html = await renderPaymentPage({
-      invoice,
-      paid: status.paid,
-      preimage: status.preimage,
-      tokenSuffix: status.preimage ?? (status.paid ? deps.storage.getSettlementSecret(paymentHash) : undefined),
+      invoice, paid, preimage, tokenSuffix,
       tiers: deps.tiers ?? [],
       cashuEnabled: deps.cashuEnabled ?? false,
     })

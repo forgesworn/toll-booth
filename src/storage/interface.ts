@@ -47,6 +47,8 @@ export interface StorageBackend {
   settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency?: Currency): boolean
   /** Optional secret required for non-preimage L402 authorisation after settlement (e.g. Cashu flow). */
   getSettlementSecret(paymentHash: string): string | undefined
+  /** Fill a missing secret for an already settled, funded invoice. Never overwrite a secret or issue credit. */
+  repairInvoiceSecret?(paymentHash: string, secret: string): void
   /**
    * Write-ahead claim with an exclusive lease before an irreversible external call.
    * Returns true if newly claimed, false if already claimed or settled.

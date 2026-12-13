@@ -93,13 +93,12 @@ export function encodeLnurlcashRequest(amountSats: number, unit: 'sat', mints: s
 /**
  * Log the class of a settlement failure so an operator can tell "the mint is
  * down" from "that note was already spent". Off unless TOLL_BOOTH_DEBUG is
- * set: never logs the note URL or any secret, only the error class and message.
+ * set: never logs the note URL or any secret, only the error class.
  */
 function logSettlementFailure(error: unknown): void {
   if (!process.env.TOLL_BOOTH_DEBUG) return
   const name = error instanceof Error ? error.constructor.name : typeof error
-  const message = error instanceof Error ? error.message : String(error)
-  console.debug(`[lnurlcash] note refused: ${name}: ${message}`)
+  console.debug(`[lnurlcash] note refused: ${name}`)
 }
 
 /**
@@ -216,40 +215,32 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
         // sole holder of the new note. A spent note fails on this call.
         const rotated = await rotateNote(info.callback, k1, clientOptions)
 
-        // What the mint certified the new note as, kept only if it holds up.
-        // The new note lives at the same mint, under the same note URL.
-        const verdict =
-          rotated.certificate && info.mintPubkey
+        // Once rotated, the old note is spent. Preserve the replacement even
+        // if local verification or the ledger write fails after mint success.
+        let certificate: string | undefined
+        try {
+          const verdict = rotated.certificate && info.mintPubkey
             ? verifyCertificate(rotated.k1, noteUrl, info.maxWithdrawable, rotated.certificate, info.mintPubkey)
             : undefined
-        const certificate = rotated.certificate && verdict !== 'invalid' ? rotated.certificate : undefined
+          if (verdict !== 'invalid') certificate = rotated.certificate
+          if (config.requireSignature && verdict !== 'valid') return FAIL
 
-        if (config.requireSignature && verdict !== 'valid') {
-          // The rotate landed, so the caller's value now sits under a secret
-          // only this booth holds, but the new note cannot be verified
-          // offline. Access is refused; the note is handed over to reconcile.
+          const paymentId = hashK1(rotated.k1)
+          const creditedSats = Math.floor(info.maxWithdrawable / 1000)
+          if (creditedSats <= 0) return FAIL
+          if (storage && !storage.settleWithCredit(paymentId, creditedSats, randomBytes(32).toString('hex'), unit)) {
+            return FAIL
+          }
+
+          return {
+            authenticated: true,
+            paymentId,
+            mode: 'credit',
+            currency: unit,
+            creditBalance: creditedSats,
+          }
+        } finally {
           handOver(rotated.k1, info.maxWithdrawable, certificate)
-          return FAIL
-        }
-
-        // The new secret is unique per settlement, so its hash is a payment
-        // id that can never collide with an earlier one.
-        const paymentId = hashK1(rotated.k1)
-        const creditedSats = Math.floor(info.maxWithdrawable / 1000)
-        if (creditedSats <= 0) return FAIL
-
-        if (storage && !storage.isSettled(paymentId)) {
-          storage.settleWithCredit(paymentId, creditedSats, randomBytes(32).toString('hex'), unit)
-        }
-
-        handOver(rotated.k1, info.maxWithdrawable, certificate)
-
-        return {
-          authenticated: true,
-          paymentId,
-          mode: 'credit',
-          currency: unit,
-          creditBalance: creditedSats,
         }
       } catch (error) {
         // Mint unreachable, note already spent, note unknown, or an

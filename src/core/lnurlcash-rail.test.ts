@@ -301,6 +301,18 @@ describe('lnurlcash-rail', () => {
       expect(again.authenticated).toBe(true)
     })
 
+    it('hands over a rotated note exactly once if the local credit write fails', async () => {
+      const storage = memoryStorage()
+      storage.settleWithCredit = () => { throw new Error('storage unavailable') }
+      const onNoteReceived = vi.fn()
+      const rail = createLnurlcashRail({ ...config, onNoteReceived }, storage)
+      const note = fundedNote(mint, 42_000)
+      const result = await rail.verify(makeReq({ 'x-lnurlcash': note }), { sats: 42 })
+      expect(result.authenticated).toBe(false)
+      expect(onNoteReceived).toHaveBeenCalledOnce()
+      expect(mint.state.noteState(onNoteReceived.mock.calls[0][0].k1)).toBe('outstanding')
+    })
+
     it('does not fire on a failed settlement', async () => {
       const onNoteReceived = vi.fn()
       const rail = createLnurlcashRail({ ...config, onNoteReceived }, memoryStorage())

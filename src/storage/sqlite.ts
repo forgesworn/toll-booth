@@ -185,6 +185,12 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     'SELECT 1 FROM settlements WHERE payment_hash = ?'
   )
 
+  const repairSecret = db.prepare(`
+    UPDATE settlements SET settlement_secret = ?
+    WHERE payment_hash = ? AND settlement_secret IS NULL
+      AND payment_hash IN (SELECT payment_hash FROM invoices WHERE payment_hash = ?)
+      AND payment_hash IN (SELECT payment_hash FROM credits WHERE payment_hash = ? AND balance_sats > 0)
+  `)
   const stmtGetSettlementSecret = db.prepare(
     'SELECT settlement_secret FROM settlements WHERE payment_hash = ?'
   )
@@ -472,6 +478,10 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     getSettlementSecret(paymentHash: string): string | undefined {
       const row = stmtGetSettlementSecret.get(paymentHash) as { settlement_secret: string | null } | undefined
       return row?.settlement_secret ?? undefined
+    },
+
+    repairInvoiceSecret(paymentHash, secret) {
+      repairSecret.run(secret, paymentHash, paymentHash, paymentHash)
     },
 
     claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean {
