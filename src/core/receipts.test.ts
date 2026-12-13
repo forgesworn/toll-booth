@@ -104,4 +104,3 @@ describe.each([memoryStorage, sqliteStorage])('%s', factory => {
     } finally { storage.close() }
   })
 })
-

@@ -213,10 +213,14 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
         }
       }
 
-      if (config.discovery && priceKey === cataloguePath && (req.method === 'GET' || req.method === 'HEAD')) {
+      if (((config.discovery && priceKey === cataloguePath) || (journal && priceKey === receiptPath)) &&
+          req.method !== 'GET' && req.method !== 'HEAD') {
+        return { action: 'challenge', status: 400, headers: {}, body: { error: 'Read-only endpoint' } }
+      }
+      if (config.discovery && priceKey === cataloguePath) {
         return { action: 'respond', status: 200, headers: {}, body: priceCatalogue(config, rails) }
       }
-      if (journal && priceKey === receiptPath && (req.method === 'GET' || req.method === 'HEAD')) {
+      if (journal && priceKey === receiptPath) {
         return journal.lookup(req.headers.authorization ?? req.headers.Authorization ?? '')
       }
       const pricedEntry = pricingByPath[priceKey]
@@ -226,7 +230,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
         // Rate-limit pre-check: avoid calling backend.createInvoice for IPs
         // already over the cap. Otherwise the LSP/Phoenixd mints an invoice
         // we immediately throw away.
-        if (config.invoiceRateLimit?.maxPendingPerIp) {
+        if (req.method !== 'HEAD' && config.invoiceRateLimit?.maxPendingPerIp) {
           const pending = storage.pendingInvoiceCount(hashIp(req.ip, ipHashKey))
           if (pending >= config.invoiceRateLimit.maxPendingPerIp) {
             return {
@@ -277,7 +281,9 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
 
         // Include normalised tiers map for tiered routes
         if (pricedEntry !== undefined && isTieredPricing(pricedEntry)) {
-          challengeBody.tiers = normaliseTiersMap(pricedEntry)
+          const tiers = normaliseTiersMap(pricedEntry)
+          if (config.resolvePrice && resolvedTier) tiers[resolvedTier] = normalisedPrice
+          challengeBody.tiers = tiers
         }
 
         // Include credit purchase tiers so clients can offer volume discounts
@@ -357,12 +363,10 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
         const tierKey = req.tier ?? 'default'
 
         // Validate tier name format
-        if (tierKey !== 'default' && !TIER_NAME_RE.test(tierKey)) {
-          return issueChallenge()
-        }
-
-        // Look up the requested tier
-        if (!Object.hasOwn(pricedEntry, tierKey)) {
+        if (!TIER_NAME_RE.test(tierKey) || !Object.hasOwn(pricedEntry, tierKey)) {
+          if (config.resolvePrice) {
+            return { action: 'challenge', status: 400, headers: {}, body: { error: 'Unknown pricing tier' } }
+          }
           return issueChallenge()
         }
 
@@ -391,6 +395,9 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
           return { action: 'challenge', status: 400, headers: {}, body: { error: 'Unable to quote request' } }
         }
       }
+
+      // With discovery enabled a probe is always read-only, even with an allowance or credentials.
+      if (config.discovery && req.method === 'HEAD') return issueChallenge(priceInfo)
 
       // Try each rail
       for (const rail of rails) {
@@ -451,7 +458,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
               paymentHash: result.paymentId, endpoint: pricingKeySources.get(priceKey) ?? '*',
               mode: result.mode, rail: rail.type, currency: result.currency, estimate: cost,
             }, debit)
-            if (journal ? !receipt : !debit()) break
+            if (journal ? receipt === undefined : !debit()) break
 
             const remaining = result.mode === 'session'
               ? (sessionBalance ?? result.creditBalance)
@@ -605,7 +612,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       const estimate = result.estimatedCost
       const entry = stored ?? (result.reconcileId ? estimatedCosts.get(result.reconcileId) : undefined)
       let actual: number | undefined
-      if (config.measureCost && entry && result.reconcileId) {
+      if (config.measureCost && entry && result.reconcileId && stored?.status !== 'final') {
         try {
           actual = config.measureCost({
             ...metrics, estimate, path: entry.endpoint, tier: result.tier, currency: entry.currency,
@@ -619,7 +626,8 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
         actual = upstreamCost(metrics.headers, estimate)
       }
       if (stored && id && journal) {
-        const final = journal.resolve(id, actual ?? estimate)?.receipt ?? journal.read(id)
+        const final = stored.status === 'final' ? journal.read(id)
+          : journal.resolve(id, actual ?? estimate)?.receipt ?? journal.read(id)
         if (final) {
           Object.assign(result.headers, receiptHeaders(final))
           if (final.balance !== undefined) result.headers['X-Credit-Balance'] = String(final.balance)

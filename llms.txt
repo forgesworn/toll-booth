@@ -14,6 +14,13 @@ Try it instantly: `npx @forgesworn/toll-booth demo`
 
 Scaffold a new project: `npx @forgesworn/toll-booth init` — interactive CLI that generates a ready-to-run project for your chosen framework (Express, Hono, Deno) and backend (Phoenixd, LND, NWC, Cashu-only).
 
+## Discovery and payment operations
+
+- Enable `discovery: true` for `GET /.well-known/toll-booth`. Check per-tier methods, sats, USD cents and accepted LNURLcash mint hosts. Use `pricingFromOpenApi(spec)` and `withPaymentMetadata(spec, pricing)` for literal paths with `x-toll-price`.
+- `resolvePrice` sets a request quote. `measureCost` meters credit requests from trusted upstream usage.
+- With `receipts: true`, keep the `X-Receipt-Token` secret. Send `Authorization: Receipt <token>` to `GET /.well-known/toll-booth/receipt` for a read-only receipt and balance. Never retry a spent LNURLcash note.
+- Use SQLite for restart recovery. Operators can review `booth.pendingPayments()` and call `booth.resolvePayment(id, actualCost)` once after checking upstream records. Enable `persistStats: true` for usage by rail and currency. Run `toll-booth doctor ./booth.config.mjs` with a trusted local configuration.
+
 ## ForgeSworn ecosystem
 
 - [ForgeSworn library guide](https://forgesworn.dev/llms.txt): Find related libraries, tools and integration guides by task and runtime.
@@ -46,9 +53,9 @@ const booth = new Booth({
   upstream: 'http://localhost:8080',
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as any)
-app.post('/create-invoice', booth.createInvoiceHandler as any)
-app.use('/', booth.middleware as any)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 app.listen(3000)
 ```
 
@@ -123,13 +130,13 @@ const booth = new Booth({
   upstream: 'http://localhost:8080',
 })
 
-app.use('/', booth.middleware as express.RequestHandler)
+app.use('/', booth.middleware)
 // /api/premium -> 402 challenge (100 sats)
 // /api/generate -> 402 challenge (50 sats)
 // /api/search, /health, /docs -> pass through free
 
 // Alternative: mount middleware on a specific prefix
-app.use('/api/paid', booth.middleware as express.RequestHandler)
+app.use('/api/paid', booth.middleware)
 app.get('/api/free', (req, res) => res.json({ free: true }))  // unaffected
 
 // Or gate everything with strictPricing

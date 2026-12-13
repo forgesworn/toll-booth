@@ -200,10 +200,10 @@ export function createWebStandardMiddleware(
         const res = await proxyUpstream(upstreamBase, canonicalPath, req, result.headers, upstreamTimeout)
         completeResponse(engine, result, res, start)
         const responseHeaders = stripProxyResponseHeaders(res.headers)
-        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
+        for (const [key, value] of Object.entries(extraHeaders)) {
           responseHeaders.set(key, value)
         }
-        for (const [key, value] of Object.entries(extraHeaders)) {
+        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
           responseHeaders.set(key, value)
         }
         return new Response(res.body, {
@@ -247,6 +247,7 @@ export function createWebStandardMiddleware(
       challengeHeaders.set(key, value)
     }
     applyNoStoreHeaders(challengeHeaders)
+    if (req.method === 'HEAD') return new Response(null, { status: result.status, headers: challengeHeaders })
     return Response.json(result.body, {
       status: result.status,
       headers: challengeHeaders,

@@ -38,10 +38,11 @@ function receiptId(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 
-function publicReceipt(storage: StorageBackend, { paymentHash, endpoint: _, ...data }: ReceiptRecord): PaymentReceipt {
-  const balance = data.mode === 'credit' ? storage.balance(paymentHash, data.currency)
-    : data.mode === 'session' ? storage.getSession(paymentHash)?.balanceSats : undefined
-  return { ...data, balance }
+function publicReceipt(storage: StorageBackend, record: ReceiptRecord): PaymentReceipt {
+  const { id, mode, rail, currency, estimate, charged, status, createdAt, paymentHash } = record
+  const balance = mode === 'credit' ? storage.balance(paymentHash, currency)
+    : mode === 'session' ? storage.getSession(paymentHash)?.balanceSats : undefined
+  return { id, mode, rail, currency, estimate, charged, status, createdAt, balance }
 }
 
 export function receiptHeaders(receipt: PaymentReceipt) {

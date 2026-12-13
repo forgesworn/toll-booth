@@ -19,8 +19,17 @@ const files = examples.map((heading, i) => {
   writeFileSync(name, block)
   return name
 })
+const pricing = readFileSync('pricing-and-receipts.md', 'utf8')
+const snippets = [...pricing.matchAll(/```ts\n([\s\S]*?)```/g)].map(match => match[1])
+assert.equal(snippets.length, 2)
+writeFileSync('pricing.ts', snippets.join('\n') + '\nexport { metering, pricing }')
 writeFileSync('deno.d.ts', 'declare const Deno: { serve(opts: {port:number}, handler: (req:Request) => Promise<Response>): void }')
-run(process.execPath, [process.argv[2], '--skipLibCheck', '--strict', '--module', 'Node16', '--target', 'ES2022', '--types', 'node', 'deno.d.ts', ...files])
+run(process.execPath, [process.argv[2], '--skipLibCheck', '--strict', '--module', 'Node16', '--target', 'ES2022', '--types', 'node', 'deno.d.ts', 'pricing.ts', ...files])
+const example = await import('./pricing.js')
+assert.deepEqual(example.pricing, { '/read': { default: 5, large: 20 } })
+assert.equal(example.metering.resolvePrice({ price: { sats: 5 }, headers: new Headers({ 'x-model': 'large' }) }), 20)
+assert.equal(example.metering.measureCost({ headers: new Headers({ 'x-usage-tokens': '125' }) }), 2)
+console.log('PASS pricing and OpenAPI examples')
 process.env.ROOT_KEY = '0123456789abcdef'.repeat(4)
 process.env.PHOENIXD_PASSWORD = 'test'
 process.env.LND_MACAROON = 'ab'.repeat(32)

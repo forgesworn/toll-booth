@@ -36,7 +36,7 @@ it.each(['express', 'web-standard', 'hono'] as const)('meters and returns a priv
   const server = upstream.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const options = {
-    ...config, upstream: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
+    ...config, responseHeaders: { 'Cache-Control': 'public' }, upstream: 'http://127.0.0.1:' + (server.address() as AddressInfo).port,
     measureCost: vi.fn(({ headers, bytes }) => Number(headers.get('x-usage')) + bytes),
   }
   const booth = adapter === 'hono' ? undefined : new Booth({ ...options, adapter })

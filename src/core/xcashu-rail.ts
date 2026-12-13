@@ -20,6 +20,7 @@ function encodePaymentRequest(amount: number, unit: Currency, mints: string[]): 
 export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend): PaymentRail {
   const unit: Currency = config.unit ?? 'sat'
   const mintUrls = config.mints
+  const quote = (price: PriceInfo) => unit === 'usd' ? price.usd : price.sats
 
   // Lazily initialised wallets per mint (loadMint is async, done on first use)
   const wallets = new Map<string, Wallet>()
@@ -44,7 +45,7 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
     creditSupported: true,
 
     canChallenge(price: PriceInfo): boolean {
-      return price.sats !== undefined
+      return quote(price) !== undefined
     },
 
     detect(req: TollBoothRequest): boolean {
@@ -53,7 +54,7 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
     },
 
     async challenge(_route: string, price: PriceInfo): Promise<ChallengeFragment> {
-      const amount = price.sats!
+      const amount = quote(price)!
       const encoded = encodePaymentRequest(amount, unit, mintUrls)
       return {
         headers: { 'X-Cashu': encoded },
@@ -63,7 +64,9 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
       }
     },
 
-    async verify(req: TollBoothRequest): Promise<RailVerifyResult> {
+    async verify(req: TollBoothRequest, price?: PriceInfo): Promise<RailVerifyResult> {
+      // Receiving proofs swaps them at the mint. Check the denomination before that irreversible step.
+      if (price && quote(price) === undefined) return FAIL
       const header = req.headers['x-cashu']
       if (typeof header !== 'string' || !header.startsWith('cashuB')) {
         return FAIL

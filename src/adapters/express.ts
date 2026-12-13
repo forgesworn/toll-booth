@@ -214,10 +214,10 @@ export function createExpressMiddleware(
         })
         // Set the client-facing engine headers (balance, receipts); caveat
         // and tier headers went to the upstream only.
-        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
+        for (const [key, value] of Object.entries(extraHeaders)) {
           res.setHeader(key, value)
         }
-        for (const [key, value] of Object.entries(extraHeaders)) {
+        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
           res.setHeader(key, value)
         }
         res.status(upstream_res.status).send(buf)

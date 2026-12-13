@@ -1,3 +1,4 @@
+import { canonicalisePath } from './request-path.js'
 import type { TollBoothCoreConfig } from './types.js'
 import { isTieredPricing, normalisePricing } from './payment-rail.js'
 import type { PaymentRail, PriceInfo, PricingEntry, PricingTable } from './payment-rail.js'
@@ -49,7 +50,7 @@ const methods = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options', 'tr
 type Spec = { paths: Record<string, unknown> }
 
 function check(path: string, entry: unknown): asserts entry is PricingEntry {
-  if (!path.startsWith('/') || /[{}?#]/.test(path)) throw new Error('Pricing requires a literal path: ' + path)
+  if (!path.startsWith('/') || /[{}?#]/.test(path) || canonicalisePath(path) === null) throw new Error('Pricing requires a literal path: ' + path)
   if (validPrice(entry)) return
   if (object(entry) && Object.hasOwn(entry, 'default') && Object.entries(entry).every(([name, value]) =>
     /^[a-z0-9_-]{1,32}$/.test(name) && !['usd', 'sats'].includes(name) && validPrice(value))) return

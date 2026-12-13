@@ -24,6 +24,8 @@ it('lists eligible rails per tier and accepted mint hosts without issuing a chal
     methods: [{ type: 'lnurlcash', mints: ['mint.example.org'] }],
   } })
   expect(JSON.stringify(result)).not.toMatch(/secret|private|abababab/)
+  expect(await engine.handle({ ...req, method: 'HEAD' })).toMatchObject({ status: 402 })
+  expect(await engine.handle({ ...req, method: 'POST', path: receiptPath })).toMatchObject({ status: 400 })
   expect(challenge).not.toHaveBeenCalled()
   expect(await engine.handle(req)).toMatchObject({ freeRemaining: 0 })
 })
@@ -43,7 +45,8 @@ it('quotes the same dynamic price to HEAD and the mint and rejects invalid price
     resolvePrice: ({ price, tier, headers }) => tier === 'large' ? price.sats! * Number(headers.get('x-units')) : price })
   const paid = { ...req, tier: 'large', headers: { 'x-units': '2' } }
   expect(await engine.handle({ ...paid, method: 'HEAD' })).toMatchObject({ headers: { 'X-L402-Price-Sats': '50' } })
-  expect(await engine.handle(paid)).toMatchObject({ body: { lnurlcash: { amount: '50' } } })
+  expect(await engine.handle(paid)).toMatchObject({ body: { lnurlcash: { amount: '50' }, tiers: { large: { sats: 50 } } } })
+  expect(await engine.handle({ ...paid, tier: 'unknown' })).toMatchObject({ status: 400 })
   for (const value of ['0', '-1', '1.1', 'Infinity', 'NaN']) {
     expect(await engine.handle({ ...paid, headers: { 'x-units': value, 'x-lnurlcash': 'test' } })).toMatchObject({ status: 400 })
   }

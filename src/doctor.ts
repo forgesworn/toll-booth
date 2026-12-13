@@ -19,6 +19,7 @@ export async function doctor(config: BoothOptions): Promise<Check[]> {
   }
   await check('configuration', () => {
     if (config.storage && config.dbPath) return false
+    if (config.receipts && config.storage && !config.storage.receipts) return false
     if (!['web-standard', 'express'].includes(config.adapter)) return false
     if (!['http:', 'https:'].includes(new URL(config.upstream).protocol)) return false
     if (!config.rootKey || (config.persistStats && config.storage && !config.storage.usageStore)) return false
@@ -30,7 +31,9 @@ export async function doctor(config: BoothOptions): Promise<Check[]> {
     const valid = (n: number) => Number.isSafeInteger(n) && n > 0
     if (!valid(config.defaultInvoiceAmount ?? 1000)) return false
     if (!config.strictPricing && !Object.keys(config.pricing).length) return false
-    const sats = !!(config.backend || config.redeemCashu || config.lnurlcash?.mints.length || config.xcashu?.mints.length)
+    const sats = !!(config.backend || config.redeemCashu || config.lnurlcash?.mints.length ||
+      (config.xcashu?.mints.length && config.xcashu.unit !== 'usd'))
+    const usd = !!(config.x402 || (config.xcashu?.mints.length && config.xcashu.unit === 'usd'))
     if (config.strictPricing && !sats) return false
     return Object.entries(config.pricing).every(([path, entry]) => {
       if (!path.startsWith('/') || /[?#]/.test(path)) return false
@@ -39,7 +42,7 @@ export async function doctor(config: BoothOptions): Promise<Check[]> {
         const price = normalisePricing(value)
         return /^[a-z0-9_-]{1,32}$/.test(name) &&
           (price.sats === undefined || valid(price.sats)) && (price.usd === undefined || valid(price.usd)) &&
-          ((sats && price.sats !== undefined) || (!!config.x402 && price.usd !== undefined))
+          ((sats && price.sats !== undefined) || (usd && price.usd !== undefined))
       })
     })
   })

@@ -2,6 +2,13 @@
 
 > toll-booth is the server side of HTTP 402 payments: it gates any HTTP API so that AI agents and other clients can pay for and consume it using Lightning (L402), Cashu, LNURLcash, x402 stablecoins, or IETF Payment (draft-ryan-httpauth-payment-01) - no accounts, no API keys, no human in the loop. The client side, where an agent discovers and pays, is 402-mcp. toll-booth is the only middleware that accepts L402, x402, Cashu, and IETF Payment simultaneously. It's payment-rail agnostic HTTP 402 middleware that embeds in your Node.js app, supporting Express 5, Hono, Deno, Bun, and Cloudflare Workers.
 
+## Discovery and payment operations
+
+- Enable `discovery: true` for `GET /.well-known/toll-booth`. Check per-tier methods, sats, USD cents and accepted LNURLcash mint hosts. Use `pricingFromOpenApi(spec)` and `withPaymentMetadata(spec, pricing)` for literal paths with `x-toll-price`.
+- `resolvePrice` sets a request quote. `measureCost` meters credit requests from trusted upstream usage.
+- With `receipts: true`, keep the `X-Receipt-Token` secret. Send `Authorization: Receipt <token>` to `GET /.well-known/toll-booth/receipt` for a read-only receipt and balance. Never retry a spent LNURLcash note.
+- Use SQLite for restart recovery. Operators can review `booth.pendingPayments()` and call `booth.resolvePayment(id, actualCost)` once after checking upstream records. Enable `persistStats: true` for usage by rail and currency. Run `toll-booth doctor ./booth.config.mjs` with a trusted local configuration.
+
 ## Quick Start
 
 ```bash
@@ -53,9 +60,9 @@ const booth = new Booth({
 })
 
 // Wire into Express:
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as any)
-app.post('/create-invoice', booth.createInvoiceHandler as any)
-app.use('/', booth.middleware as any)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 ```
 
 ### BoothOptions
@@ -444,9 +451,9 @@ const booth = new Booth({
   ],
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as any)
-app.post('/create-invoice', booth.createInvoiceHandler as any)
-app.use('/', booth.middleware as any)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 
 app.listen(3000)
 ```
@@ -478,15 +485,15 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url)
     if (url.pathname === '/cashu-redeem') {
-      return (booth.cashuRedeemHandler as any)(req)
+      return booth.cashuRedeemHandler!(req)
     }
     if (url.pathname.startsWith('/invoice-status/')) {
-      return (booth.invoiceStatusHandler as any)(req)
+      return booth.invoiceStatusHandler(req)
     }
     if (url.pathname === '/create-invoice') {
-      return (booth.createInvoiceHandler as any)(req)
+      return booth.createInvoiceHandler(req)
     }
-    return (booth.middleware as any)(req)
+    return booth.middleware(req)
   },
 })
 ```
