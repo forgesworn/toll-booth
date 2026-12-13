@@ -1,3 +1,11 @@
+## 6.5.3 (2026-12-13)
+
+### Bug Fixes
+
+- keep payments usable through recovery and charge the quoted tier (#140)
+
+
+
 ## 6.5.2 (2026-12-04)
 
 ### Bug Fixes
