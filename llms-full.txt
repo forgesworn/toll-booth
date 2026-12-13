@@ -173,10 +173,10 @@ At least one payment method is required. Multiple rails can be active simultaneo
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `x402` | `X402RailConfig` | x402 stablecoin payments (USDC on Base, Polygon). Requires `receiverAddress`, `network`, and a `facilitator`. |
-| `xcashu` | `XCashuConfig` | xcashu (NUT-24) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`) and `onProofsReceived` callback. |
+| `x402` | `X402RailConfig` | The offer uses cents and the configured network name. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
+| `xcashu` | `XCashuConfig` | xcashu (custom JSON offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`) and `onProofsReceived` callback. |
 | `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
-| `ietfPayment` | `IETFPaymentConfig` | IETF Payment authentication (draft-ryan-httpauth-payment-01). Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
+| `ietfPayment` | `IETFPaymentConfig` | Payment authentication using the expired draft-ryan-httpauth-payment-01. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
 | `ietfSession` | `SessionConfig` | IETF Payment session intent for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
 | `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
 
@@ -497,7 +497,9 @@ If your wallet already sends tokens on the original request, see [xcashu](https:
 
 # Accept Cashu in one request with xcashu
 
-For clients implementing NUT-24, the 402 response advertises the amount, unit and accepted mints. The client attaches a token directly in `X-Cashu` on the retry. This saves the separate redemption call.
+The 402 response advertises the amount, unit and accepted mints. A compatible client attaches a token directly in `X-Cashu` on the retry. This saves the separate redemption call.
+
+**Check the offer format first.** The [NUT-24](https://cashubtc.github.io/nuts/24/) header carries a payment request. For the `creqA` format, [NUT-18](https://cashubtc.github.io/nuts/18/) specifies base64url-encoded CBOR. The current booth sends base64url-encoded JSON with that prefix. The [402-mcp parser](https://github.com/forgesworn/402-mcp/blob/main/src/xcashu/parse.ts) understands this format. The standard `decodePaymentRequest` decoder in `@cashu/cashu-ts` 4.13.0 rejected the offer below from toll-booth 6.7.1. Check that your client can read the offer before sending any tokens.
 
 ## Inspect a direct-header challenge
 
@@ -589,7 +591,14 @@ try {
 
 ## Check units before accepting a payment
 
-Expect `402 true`. Decode `PAYMENT-REQUIRED` and check the exact network, asset, amount and recipient with your intended client. This implementation puts the configured cent count in the wire amount. Other clients and facilitators may expect token base units or different network identifiers. Test that conversion and settlement end to end before enabling a pair.
+Expect `402 true`. This confirms the header is present. Decode `PAYMENT-REQUIRED` and inspect the offer before pairing a client with a facilitator.
+
+| Two-cent USDC quote on Base Sepolia | Network | Amount |
+| --- | --- | --- |
+| Example above on toll-booth 6.7.1 | `base-sepolia` | `2` cents |
+| [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) | `eip155:84532` | `20000` atomic units |
+
+The booth passes the configured network and cent count through to the offer. A standard v2 client reads the amount as atomic token units. For a six-decimal token, misreading cents as atomic units understates the price by a factor of 10,000. Use a compatible integration that handles the units in both directions. Confirm the actual settled amount, asset, network and recipient before granting credit.
 
 The operator's verifier must confirm final settlement and return the verified transaction identity. Reject mismatches, failed transactions and replay. A signed payload alone does not establish settlement. Review the [facilitator contract](https://github.com/forgesworn/toll-booth/blob/main/src/core/x402-types.ts).
 
@@ -597,7 +606,11 @@ The operator's verifier must confirm final settlement and return the verified tr
 
 # Use the IETF Payment draft with Lightning
 
-This implementation targets the expired `draft-ryan-httpauth-payment-01` Internet-Draft. Confirm the exact draft version with your client. A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+This implementation targets the expired [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/). A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+
+The [Machine Payments Protocol (MPP)](https://mpp.dev/protocol) now points to [draft-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-httpauth-payment/). Both names end in `-01`. Check the full name and the [Lightning method](https://mpp.dev/payment-methods/lightning) your client implements.
+
+With toll-booth 6.7.1 and `mppx` 0.22.14, we tested a simulated charge using the default `Authorization` header. The client parsed the challenge, serialised the credential and read the success receipt. Replaying the credential returned 402. This test used a simulated preimage and a local upstream stub. Real wallet payments and sessions need separate tests. The booth does not implement the newer [Payment-Authorization option](https://mpp.dev/protocol/credentials) for APIs that already use `Authorization`.
 
 ## Inspect an offer
 
@@ -633,9 +646,9 @@ Start with the wallet your buyers already have and the settlement work your serv
 | --- | --- | --- |
 | [L402](https://forgesworn.github.io/toll-booth/payments/lightning.md) | Macaroon and Lightning preimage | Lightning invoice backend |
 | [Cashu redemption](https://forgesworn.github.io/toll-booth/payments/cashu.md) | Token for a pending challenge | Redemption callback, durable claims |
-| [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md) | Token in X-Cashu | Accepted Cashu mint URLs |
+| [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md) | Token in X-Cashu | Accepted mint URLs and a client that reads the booth's JSON offer |
 | [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md) | Bearer note in X-LNURLcash | Accepted mint hosts and secure replacement custody |
-| [x402](https://forgesworn.github.io/toll-booth/payments/x402.md) | Signed stablecoin payment | Receiver, network and settlement verifier |
+| [x402](https://forgesworn.github.io/toll-booth/payments/x402.md) | Signed stablecoin payment | Receiver, network and verifier with matching amount units |
 | [IETF Payment](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md) | Payment credential | Compatible draft client and Lightning backend |
 
 ## Example decisions
