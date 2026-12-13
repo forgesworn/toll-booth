@@ -99,6 +99,8 @@ export interface CreditTier {
  * Configuration for the xcashu (NUT-24) payment rail.
  */
 export interface XCashuConfig {
+  /** Temporary compatibility with clients that only read the original JSON creqA. */
+  legacyJson?: boolean
   /** Accepted Cashu mint URLs (1+) */
   mints: string[]
   /** Currency unit, default 'sat' */
@@ -164,9 +166,13 @@ export interface LnurlcashRailConfig {
 
 /**
  * Configuration for the IETF Payment authentication rail.
- * Implements draft-ryan-httpauth-payment-01 with Lightning charge intent.
+ * Implements draft-httpauth-payment-01 with Lightning charge intent.
  */
 export interface IETFPaymentConfig {
+  /** Use a separate payment field when Authorization is already in use. */
+  header?: 'Payment-Authorization'
+  /** Pass the caller's Bearer authorisation to the configured upstream. Default false. */
+  forwardBearer?: boolean
   /** Protection space (e.g. 'api.example.com'). Used in WWW-Authenticate realm. */
   realm: string
   /** 64-char hex HMAC secret for stateless challenge binding. Auto-derived from rootKey if omitted. */
@@ -310,7 +316,7 @@ export interface BoothConfig extends PricingOptions {
   lnurlcash?: LnurlcashRailConfig
 
   /**
-   * IETF Payment authentication rail (draft-ryan-httpauth-payment-01).
+   * IETF Payment authentication rail (draft-httpauth-payment-01).
    * Adds `WWW-Authenticate: Payment` challenges alongside L402.
    * Requires a Lightning backend for invoice creation.
    */

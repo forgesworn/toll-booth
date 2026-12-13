@@ -1,11 +1,11 @@
 # toll-booth
 
-> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
+> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
 
 Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @forgesworn/toll-booth demo` locally with simulated payments.
 
 - Use new Booth({ adapter: 'express', backend, pricing, upstream }) and app.use(booth.middleware). For Web Standard use adapter: 'web-standard'. Use createTollBooth from the main package and createHonoTollBooth from @forgesworn/toll-booth/hono.
-- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 or the IETF Payment draft. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
+- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 v2 or MPP Lightning charges. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
 - For LNURLcash set lnurlcash.mints to accepted hosts. Store rotated notes securely with onNoteReceived. Never replay a spent X-LNURLcash note.
 - Enable discovery: true for GET /.well-known/toll-booth and receipts: true for private receipt lookup. Keep X-Receipt-Token secret. Use pricingFromOpenApi for literal x-toll-price paths.
 - Use paymentSimulator() and memoryStorage() only in tests. For real credits use durable storage and a persistent random 32-byte root key encoded as hex.
@@ -99,7 +99,13 @@ Expect 10 and the host `mint.example.org`. Check route, tier, currency, mint and
 
 Operators can advertise public services with [402-announce](https://github.com/forgesworn/402-announce) on Nostr using kind 31402. A directory entry is a lead. Check the actual origin, terms and 402 response before paying.
 
-[402-mcp](https://github.com/forgesworn/402-mcp) provides client tools for MCP hosts. Its L402 discovery tool reads the Lightning challenge. Check the installed client's support for other methods separately. Give the client a bounded wallet and keep seller credentials on the server.
+[402-mcp](https://github.com/forgesworn/402-mcp) provides client tools for MCP hosts. Give the client a bounded wallet and keep seller credentials on the server.
+
+## Publish an OpenAPI document
+
+Supply a public OpenAPI 3.1 document as `openApi` in your booth configuration. Include an operation and response schema for each priced path. The booth serves the document at `GET /openapi.json` and adds `x-toll-price`. With `ietfPayment` enabled it adds [MPP discovery](https://mpp.dev/extensions/discovery) offers under `x-payment-info` for Lightning charges. Tiered and dynamic amounts are `null`. Always confirm the price with a fresh challenge.
+
+Pass the document URL and `openApi: true` to `l402-discover` to read these offers without issuing an invoice or following external references. The [example document](https://forgesworn.github.io/toll-booth/openapi.json) describes a fictional service. For stablecoin discovery see [x402 Bazaar](https://forgesworn.github.io/toll-booth/payments/x402.md).
 
 ## Check client compatibility
 
@@ -108,9 +114,9 @@ Use the [402-mcp tool reference](https://github.com/forgesworn/402-mcp#readme) f
 | Client or tool | What to expect |
 | --- | --- |
 | Ordinary HTTP client | Can read the public catalogue and 402. Supply a wallet and implement one of the offered challenge flows. |
-| 402-mcp `l402-discover` | Reads an L402 Lightning challenge. For the catalogue, fetch the public URL directly. |
-| 402-mcp `l402-fetch` | Supports L402 and the IETF Payment draft, and can present LNURLcash notes or Cashu tokens directly with a configured store and spending limits. |
-| 402-mcp experimental x402 | Uses a custom challenge. Choose a compatible client for the booth's `PAYMENT-REQUIRED` header and check network and amount conventions. |
+| 402-mcp `l402-discover` | From 4.6.0, lists L402, MPP Lightning charges, LNURLcash, xcashu and exact USDC quotes from a mixed 402. Only L402 invoices are cached for payment. |
+| 402-mcp `l402-fetch` | Supports L402 and MPP Lightning charges, and can present LNURLcash notes or Cashu tokens directly with a configured store and spending limits. |
+| 402-mcp x402 v2 | Reports the USDC amount, network, recipient and Bazaar presence. Use a separate wallet to sign. The older custom payment tool uses a different format. |
 | Browser simulation | Demonstrates all six flows locally. No wallet is connected. |
 
 Keep automatic spending disabled until the service origin, selected method, invoice amount and daily budget have been checked. A client that can understand a challenge may still need a configured payer.
@@ -147,6 +153,7 @@ The `Booth` constructor accepts a config object with `adapter` plus all `BoothCo
 
 | Option | Default | Purpose |
 | --- | --- | --- |
+| `openApi` | unset | Serve a public OpenAPI 3.1 document with pricing and MPP Lightning offers at `/openapi.json`. Only supply fields intended for public disclosure. |
 | `discovery` | false | Publish the route catalogue at `GET /.well-known/toll-booth`. |
 | `receipts` | false | Issue `X-Payment-Receipt` and a private `X-Receipt-Token` for read-only lookup. |
 | `resolvePrice` | unset | Quote a positive price using the normalised request and tier. |
@@ -173,12 +180,14 @@ At least one payment method is required. Multiple rails can be active simultaneo
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `x402` | `X402RailConfig` | The offer uses cents and the configured network name. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
-| `xcashu` | `XCashuConfig` | xcashu (custom JSON offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`) and `onProofsReceived` callback. |
+| `x402` | `X402RailConfig` | Prices use cents. The v2 offer uses atomic units and CAIP-2 network IDs. Use `x402Facilitator(client)` with an SDK facilitator. Set `publicOrigin` for absolute URLs and optionally `bazaar(path, method)` for discovery. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
+| `xcashu` | `XCashuConfig` | xcashu (NUT-18 CBOR offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`), `onProofsReceived` and `legacyJson` (default `false`). |
 | `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
-| `ietfPayment` | `IETFPaymentConfig` | Payment authentication using the expired draft-ryan-httpauth-payment-01. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
-| `ietfSession` | `SessionConfig` | IETF Payment session intent for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
+| `ietfPayment` | `IETFPaymentConfig` | MPP Lightning charge using draft-httpauth-payment-01. Default `Authorization`. Set `header: 'Payment-Authorization'` for separate app credentials. `forwardBearer: true` also passes the app Bearer token to the configured proxy upstream in this mode. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
+| `ietfSession` | `SessionConfig` | toll-booth session extension for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
 | `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
+
+For MPP charges, custom storage must implement `paymentChallenges.put(id, paymentHash, expiresAt)` and `paymentChallenges.get(id)`. Use Unix milliseconds for expiry, return `undefined` for missing or expired entries and prune expired rows. Share the challenge and settlement stores across workers. The built-in memory and SQLite stores include this interface. Drain outstanding challenges before upgrading from a version without this store.
 
 NWC is configured through `nwcBackend()` as the operator's Lightning backend.
 toll-booth never accepts a payer's NWC connection URI. An NWC URI is a
@@ -328,7 +337,8 @@ Install `@forgesworn/toll-booth` as an ES module. Use Node.js 22.13 or later for
 ## Price and reconcile
 
 - `pricingFromOpenApi(spec)` imports literal paths with `x-toll-price`. The [example contract](https://forgesworn.github.io/toll-booth/openapi.json) describes an illustrative forecast service. There is no shared hosted forecast endpoint.
-- `withPaymentMetadata(spec, pricing)` adds price metadata and 402 responses. Methods on a path share a price.
+- `withPaymentMetadata(spec, pricing, { lightning: true })` adds price metadata, MPP Lightning offers and 402 responses. Set `dynamic: true` for variable amounts. Methods on a path share a price.
+- `x402Facilitator(client)` connects an x402 SDK client that verifies and settles exact EVM payments.
 - `resolvePrice` quotes a request. `measureCost` reconciles eligible credit requests from trusted metrics.
 - `booth.pendingPayments()` lists unfinished operations. After verifying the upstream outcome, call `booth.resolvePayment(id, actualCost)` once. This settles the local ledger. It never repeats a wallet operation.
 
@@ -499,7 +509,9 @@ If your wallet already sends tokens on the original request, see [xcashu](https:
 
 The 402 response advertises the amount, unit and accepted mints. A compatible client attaches a token directly in `X-Cashu` on the retry. This saves the separate redemption call.
 
-**Check the offer format first.** The [NUT-24](https://cashubtc.github.io/nuts/24/) header carries a payment request. For the `creqA` format, [NUT-18](https://cashubtc.github.io/nuts/18/) specifies base64url-encoded CBOR. The current booth sends base64url-encoded JSON with that prefix. The [402-mcp parser](https://github.com/forgesworn/402-mcp/blob/main/src/xcashu/parse.ts) understands this format. The standard `decodePaymentRequest` decoder in `@cashu/cashu-ts` 4.13.0 rejected the offer below from toll-booth 6.7.1. Check that your client can read the offer before sending any tokens.
+The [NUT-24](https://cashubtc.github.io/nuts/24/) header contains a [NUT-18](https://cashubtc.github.io/nuts/18/) `creqA` request with base64url-encoded CBOR. Read it with `decodePaymentRequest` from `@cashu/cashu-ts`. The client replies with `X-Cashu: cashuB…`. The booth checks the mint, unit and offered value before attempting a swap.
+
+When upgrading from 6.7.1, update buyers first. [402-mcp 4.6.0](https://github.com/forgesworn/402-mcp/releases/tag/v4.6.0) accepts CBOR and the older JSON payload. For a JSON-only buyer, temporarily set `legacyJson: true` inside `xcashu`. This option changes only the offer.
 
 ## Inspect a direct-header challenge
 
@@ -589,28 +601,38 @@ try {
 }
 ```
 
-## Check units before accepting a payment
+## Migrate an existing verifier
 
-Expect `402 true`. This confirms the header is present. Decode `PAYMENT-REQUIRED` and inspect the offer before pairing a client with a facilitator.
+Expect `402 true`. On Base Sepolia a two-cent price becomes `"20000"` atomic USDC units on `eip155:84532`. [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) uses `Payment-Required`, `Payment-Signature` and `Payment-Response`. The booth supports the EVM exact scheme with EIP-3009 authorisations.
 
-| Two-cent USDC quote on Base Sepolia | Network | Amount |
-| --- | --- | --- |
-| Example above on toll-booth 6.7.1 | `base-sepolia` | `2` cents |
-| [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) | `eip155:84532` | `20000` atomic units |
+| Where | Two-cent USDC payment |
+| --- | --- |
+| Pricing, ledger, `payload.amount` and facilitator result | `2` cents |
+| `requirements.amount`, signed `authorization.value` and settlement response | `"20000"` atomic units |
 
-The booth passes the configured network and cent count through to the offer. A standard v2 client reads the amount as atomic token units. For a six-decimal token, misreading cents as atomic units understates the price by a factor of 10,000. Use a compatible integration that handles the units in both directions. Confirm the actual settled amount, asset, network and recipient before granting credit.
+Remove any workaround that multiplied the wire amount by 10,000. Use `base`, `base-sepolia`, `polygon` or their CAIP-2 IDs for built-in USDC. For a custom USD token supply the EVM network, `asset` contract and `token` with `decimals`, EIP-712 `name` and `version`.
 
-The operator's verifier must confirm final settlement and return the verified transaction identity. Reject mismatches, failed transactions and replay. A signed payload alone does not establish settlement. Review the [facilitator contract](https://github.com/forgesworn/toll-booth/blob/main/src/core/x402-types.ts).
+Pass an operator-configured `HTTPFacilitatorClient` from `@x402/core/server` to `x402Facilitator(client)`. It calls verification and settlement in order. Check the returned transaction and reconcile an uncertain result before retrying. A [custom verifier](https://github.com/forgesworn/toll-booth/blob/main/src/core/x402-types.ts) receives the complete signed authorisation in `payload.wire`. It must verify the signature, network, asset, recipient, amount and final settlement. Legacy `X-Payment` JSON remains a separate custom-verifier path in cents. The SDK bridge accepts only v2.
+
+## Advertise a route
+
+Set `x402.publicOrigin` to the public API origin. For each public route, return `declareDiscoveryExtension(…).bazaar` from `x402.bazaar(path, method)` using `@x402/extensions/bazaar`. Return `undefined` for other routes. Include accurate input and output examples. [Bazaar](https://docs.x402.org/extensions/bazaar) metadata allows participating facilitators to discover the endpoint. Listing depends on the facilitator.
+
+The package test uses a disposable key, the x402 EVM SDK and simulated chain I/O. It makes no live transfer. 402-mcp 4.6.0 can inspect these v2 quotes. Signing requires a compatible wallet.
 
 ---
 
-# Use the IETF Payment draft with Lightning
+# Accept MPP Lightning charges
 
-This implementation targets the expired [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/). A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+The booth implements the [Lightning charge](https://github.com/tempoxyz/mpp-specs/blob/main/specs/methods/lightning/draft-lightning-charge-00.md) flow from the [Machine Payments Protocol](https://mpp.dev/protocol), using [draft-httpauth-payment-01](https://www.ietf.org/archive/id/draft-httpauth-payment-01.txt). This is an Internet-Draft. The `ietfPayment` configuration name stays the same.
 
-The [Machine Payments Protocol (MPP)](https://mpp.dev/protocol) now points to [draft-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-httpauth-payment/). Both names end in `-01`. Check the full name and the [Lightning method](https://mpp.dev/payment-methods/lightning) your client implements.
+1. Read the `Payment` challenge in `WWW-Authenticate`. Choose `method="lightning"` and `intent="charge"`. Check the BOLT11 invoice, amount, network, hash and expiry against the quote and your spending policy.
+2. Pay once. Echo the challenge and present the preimage in a `Payment` credential. Use `Authorization` by default. If the challenge specifies [Payment-Authorization](https://mpp.dev/protocol/credentials), send the credential there.
+3. Read `Payment-Receipt` on success. The reference identifies the payment hash. A consumed credential cannot be used again, including after upstream failure. Reconcile an uncertain outcome before paying again.
 
-With toll-booth 6.7.1 and `mppx` 0.22.14, we tested a simulated charge using the default `Authorization` header. The client parsed the challenge, serialised the credential and read the success receipt. Replaying the credential returned 402. This test used a simulated preimage and a local upstream stub. Real wallet payments and sessions need separate tests. The booth does not implement the newer [Payment-Authorization option](https://mpp.dev/protocol/credentials) for APIs that already use `Authorization`.
+For an API that uses Bearer authentication, set `header: 'Payment-Authorization'` inside `ietfPayment`. Express and Web Standard proxies strip payment credentials. Set `forwardBearer: true` in that same configuration only if the upstream should receive the app token.
+
+The server checks the invoice against the charge and caps the expiry at the invoice deadline. Memory and SQLite record issued challenges. Use persistent storage and a stable secret across restarts. Custom storage must implement `paymentChallenges`. During migration, let existing charges expire or finish on the old service before switching.
 
 ## Inspect an offer
 
@@ -634,7 +656,7 @@ Expect `402 true`. Keep a stable secret and a meaningful realm in a real deploym
 
 ## Streaming sessions
 
-A session holds a deposit across requests. Enabling `ietfSession` also requires `ietfPayment` and a backend capable of `sendPayment()` for refunds. The simulator above is for charges. Test closing, expiry and failed refunds before enabling sessions. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).
+The toll-booth session extension holds a deposit across requests. The MPP compatibility test covers single charges only. Enabling `ietfSession` also requires `ietfPayment` and a backend capable of `sendPayment()` for refunds. The simulator above is for charges. Test closing, expiry and failed refunds before enabling sessions. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).
 
 ---
 
@@ -646,10 +668,10 @@ Start with the wallet your buyers already have and the settlement work your serv
 | --- | --- | --- |
 | [L402](https://forgesworn.github.io/toll-booth/payments/lightning.md) | Macaroon and Lightning preimage | Lightning invoice backend |
 | [Cashu redemption](https://forgesworn.github.io/toll-booth/payments/cashu.md) | Token for a pending challenge | Redemption callback, durable claims |
-| [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md) | Token in X-Cashu | Accepted mint URLs and a client that reads the booth's JSON offer |
+| [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md) | Token in X-Cashu | Accepted mint URLs and a NUT-18 CBOR decoder |
 | [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md) | Bearer note in X-LNURLcash | Accepted mint hosts and secure replacement custody |
-| [x402](https://forgesworn.github.io/toll-booth/payments/x402.md) | Signed stablecoin payment | Receiver, network and verifier with matching amount units |
-| [IETF Payment](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md) | Payment credential | Compatible draft client and Lightning backend |
+| [x402](https://forgesworn.github.io/toll-booth/payments/x402.md) | Signed stablecoin payment | EVM receiver, USD token and settlement facilitator |
+| [IETF Payment](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md) | Payment credential | MPP Lightning charge client and Lightning backend |
 
 ## Example decisions
 

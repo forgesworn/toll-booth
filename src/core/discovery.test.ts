@@ -67,3 +67,39 @@ it('round trips route and operation metadata without overwriting existing respon
   expect(() => pricingFromOpenApi({ paths: { '/abc/{id}': { get: op } } })).toThrow(/literal/)
   expect(() => pricingFromOpenApi({ paths: { '/abc': { 'x-toll-price': { sats: -2 } } } })).toThrow(/price/)
 })
+
+it('serves an opt-in public OpenAPI document without invoices or private route data', async () => {
+  const rail = createLnurlcashRail({ mints: ['mint.example.org'] }, config.storage)
+  const challenge = vi.spyOn(rail, 'challenge')
+  const openApi = { openapi: '3.1.0', paths: { '/infer': { get: {}, head: {} } } }
+  const engine = createTollBooth({ ...config, openApi, rails: [rail] })
+  for (const method of ['GET', 'HEAD']) {
+    const result = await engine.handle({ ...req, method, path: '/openapi.json' })
+    expect(result).toMatchObject({ action: 'respond', status: 200, body: { paths: {
+      '/infer': { 'x-toll-price': config.pricing['/infer'] },
+    } } })
+    expect(JSON.stringify(result)).not.toMatch(/private|x-payment-info|abababab/)
+  }
+  expect(await engine.handle({ ...req, method: 'POST', path: '/openapi.json' })).toMatchObject({ status: 400 })
+  expect(challenge).not.toHaveBeenCalled()
+  expect(() => createTollBooth({ ...config, openApi: { ...openApi, openapi: '3.0.0' } })).toThrow(/3.1/)
+  expect(() => createTollBooth({ ...config, openApi: { ...openApi, paths: { '/openapi.json': {} } },
+    pricing: { '/openapi.json': 1 } })).toThrow(/reserved/)
+})
+
+it('refreshes Lightning offers without inventing a fixed amount for tiered or dynamic prices', () => {
+  const other = { method: 'other', intent: 'charge' }
+  const get = { 'x-payment-info': { offers: [other, { method: 'lightning', intent: 'charge', amount: '999' }] } }
+  const spec = { paths: { '/infer': { get, head: {}, post: {} } } }
+  for (const [pricing, dynamic] of [[config.pricing, false], [{ '/infer': 3 }, true]] as const) {
+    const annotated = withPaymentMetadata(spec, pricing, { lightning: true, dynamic })
+    expect(annotated.paths['/infer']).toMatchObject({
+      get: { 'x-payment-info': { offers: [other, { method: 'lightning', amount: null, currency: 'sat' }] } },
+      head: { responses: { 402: { description: 'Payment required' } } },
+    })
+    expect(annotated.paths['/infer']).not.toHaveProperty('head.x-payment-info')
+  }
+  const usd = withPaymentMetadata(spec, { '/infer': { usd: 2 } }, { lightning: true })
+  expect(usd.paths['/infer']).toMatchObject({ get: { 'x-payment-info': { offers: [other] } } })
+  expect(usd.paths['/infer']).not.toHaveProperty('post.x-payment-info')
+})

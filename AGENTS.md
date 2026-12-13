@@ -51,7 +51,7 @@ src/
     lnurlcash-rail.ts       # lnurlcash payment rail
     lnurlcash-compat.ts     # LUD-25 wire layer readable by every mint generation (old and new note shapes)
     melt-note-to-lightning.ts # LUD-25 note-to-Lightning melt utility
-    ietf-payment.ts         # IETF Payment auth rail (draft-ryan-httpauth-payment-01)
+    ietf-payment.ts         # IETF Payment auth rail (draft-httpauth-payment-01)
     ietf-session.ts         # IETF Payment session intent rail
     create-invoice.ts       # POST /create-invoice handler (tier support)
     invoice-status.ts       # GET /invoice-status/:paymentHash handler
@@ -97,9 +97,9 @@ That is the L402 flow. The xcashu, LNURLcash, x402 and IETF Payment rails answer
 
 **Core engine** (`createTollBooth()`) is framework-agnostic; adapters translate between framework requests and `TollBoothRequest`/`TollBoothResult`. Core handlers (`handleCreateInvoice`, `handleCashuRedeem`) follow the same pattern.
 
-**Payment rails** are pluggable via the `PaymentRail` interface. Built-in rails: L402 (Lightning + macaroon), x402 (on-chain stablecoins), xcashu (NUT-24 direct-header), lnurlcash, and IETF Payment (draft-ryan-httpauth-payment-01, stateless Lightning). Multiple rails can run simultaneously on a single deployment.
+**Payment rails** are pluggable via the `PaymentRail` interface. Built-in rails: L402 (Lightning + macaroon), x402 (on-chain stablecoins), xcashu (NUT-24 direct-header), lnurlcash, and IETF Payment (draft-httpauth-payment-01, MPP Lightning charge). Multiple rails can run simultaneously on a single deployment.
 
-**Storage** is abstracted via `StorageBackend` interface. SQLite (WAL mode, better-sqlite3) is the default; `memoryStorage()` available for tests. Three tables: `credits` (balance ledger), `invoices`, `cashu_claims` (redemption leases).
+**Storage** is abstracted via `StorageBackend` interface. SQLite (WAL mode, better-sqlite3) is the default; `memoryStorage()` available for tests. Storage includes `credits`, `invoices`, `cashu_claims` (redemption leases) and `payment_challenges` (expiring challenge IDs and payment hashes).
 
 **Backends:** Phoenixd, LND, CLN, LNbits, and NWC. All implement the `LightningBackend` interface. Cashu-only mode works without any Lightning backend.
 

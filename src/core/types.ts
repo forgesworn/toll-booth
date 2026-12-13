@@ -70,6 +70,8 @@ export interface ReconcileResult {
 export interface PricingOptions {
   /** Serve GET /.well-known/toll-booth without issuing an invoice. */
   discovery?: boolean
+  /** Serve a public OpenAPI 3.1 document at /openapi.json with operation prices from this booth. */
+  openApi?: { openapi: string; paths: Record<string, unknown>; [field: string]: unknown }
   /** Journal each debit and serve authenticated, read-only receipts. */
   receipts?: boolean
   /** Compute a quote from the configured tier and non-payment headers. */

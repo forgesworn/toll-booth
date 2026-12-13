@@ -4,7 +4,7 @@
 // Skipped by default — run via: npm run test:integration --cashu-only
 //
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { Mint, Wallet, MintQuoteState, getEncodedToken, sumProofs, type Proof } from '@cashu/cashu-ts'
+import { Mint, Wallet, MintQuoteState, decodePaymentRequest, getEncodedToken, sumProofs, type Proof } from '@cashu/cashu-ts'
 import { Booth } from '../booth.js'
 import { memoryStorage } from '../storage/memory.js'
 import type { WebStandardHandler } from '../adapters/web-standard.js'
@@ -169,5 +169,30 @@ describe.skipIf(!RUN_INTEGRATION)('Cashu-only mode integration (requires Nutshel
     expect(statusAfter.status).toBe(200)
     const bodyAfter = await statusAfter.json() as { paid: boolean }
     expect(bodyAfter.paid).toBe(true)
+  }, 30_000)
+
+  it('decodes a CBOR quote and swaps the cashuB token just once at Nutshell', async () => {
+    let received = 0
+    const direct = new Booth({
+      adapter: 'web-standard', storage: memoryStorage(), pricing: { '/v1/info': 10 },
+      xcashu: { mints: [MINT_URL], onProofsReceived: (_proofs, _mint, amount) => { received += amount } },
+      upstream: MINT_URL,
+    })
+    try {
+      const call = (headers: Record<string, string> = {}) => direct.middleware(new Request('https://api.test/v1/info', { headers }))
+      const res = await call()
+      const offer = decodePaymentRequest(res.headers.get('X-Cashu')!)
+      expect(offer.mints).toEqual([MINT_URL])
+      expect(offer.amount?.toNumber()).toBe(10)
+      const proofs = await mintProofs(wallet, offer.amount!.toNumber())
+      const token = getEncodedToken({ proofs, mint: MINT_URL })
+      expect(token).toMatch(/^cashuB/)
+      const headers = { 'X-Cashu': token }
+      const paid = await call(headers)
+      expect(paid.status).toBe(200)
+      expect(paid.headers.get('x-credit-balance')).toBe('0')
+      expect((await call(headers)).status).toBe(402)
+      expect(received).toBe(10)
+    } finally { direct.close() }
   }, 30_000)
 })

@@ -39,7 +39,13 @@ Expect 10 and the host `mint.example.org`. Check route, tier, currency, mint and
 
 Operators can advertise public services with [402-announce](https://github.com/forgesworn/402-announce) on Nostr using kind 31402. A directory entry is a lead. Check the actual origin, terms and 402 response before paying.
 
-[402-mcp](https://github.com/forgesworn/402-mcp) provides client tools for MCP hosts. Its L402 discovery tool reads the Lightning challenge. Check the installed client's support for other methods separately. Give the client a bounded wallet and keep seller credentials on the server.
+[402-mcp](https://github.com/forgesworn/402-mcp) provides client tools for MCP hosts. Give the client a bounded wallet and keep seller credentials on the server.
+
+## Publish an OpenAPI document
+
+Supply a public OpenAPI 3.1 document as `openApi` in your booth configuration. Include an operation and response schema for each priced path. The booth serves the document at `GET /openapi.json` and adds `x-toll-price`. With `ietfPayment` enabled it adds [MPP discovery](https://mpp.dev/extensions/discovery) offers under `x-payment-info` for Lightning charges. Tiered and dynamic amounts are `null`. Always confirm the price with a fresh challenge.
+
+Pass the document URL and `openApi: true` to `l402-discover` to read these offers without issuing an invoice or following external references. The [example document](../openapi.json) describes a fictional service. For stablecoin discovery see [x402 Bazaar](../payments/x402.md).
 
 ## Check client compatibility
 
@@ -48,9 +54,9 @@ Use the [402-mcp tool reference](https://github.com/forgesworn/402-mcp#readme) f
 | Client or tool | What to expect |
 | --- | --- |
 | Ordinary HTTP client | Can read the public catalogue and 402. Supply a wallet and implement one of the offered challenge flows. |
-| 402-mcp `l402-discover` | Reads an L402 Lightning challenge. For the catalogue, fetch the public URL directly. |
-| 402-mcp `l402-fetch` | Supports L402 and the IETF Payment draft, and can present LNURLcash notes or Cashu tokens directly with a configured store and spending limits. |
-| 402-mcp experimental x402 | Uses a custom challenge. Choose a compatible client for the booth's `PAYMENT-REQUIRED` header and check network and amount conventions. |
+| 402-mcp `l402-discover` | From 4.6.0, lists L402, MPP Lightning charges, LNURLcash, xcashu and exact USDC quotes from a mixed 402. Only L402 invoices are cached for payment. |
+| 402-mcp `l402-fetch` | Supports L402 and MPP Lightning charges, and can present LNURLcash notes or Cashu tokens directly with a configured store and spending limits. |
+| 402-mcp x402 v2 | Reports the USDC amount, network, recipient and Bazaar presence. Use a separate wallet to sign. The older custom payment tool uses a different format. |
 | Browser simulation | Demonstrates all six flows locally. No wallet is connected. |
 
 Keep automatic spending disabled until the service origin, selected method, invoice amount and daily budget have been checked. A client that can understand a challenge may still need a configured payer.

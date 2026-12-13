@@ -1,3 +1,4 @@
+import { simulatedInvoice } from '../backends/simulator.js'
 // src/core/ietf-session.test.ts
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
@@ -54,7 +55,7 @@ function createMockBackend(invoiceMap: Map<string, { preimage: string; paymentHa
     async createInvoice(amountSats: number, memo?: string) {
       const { preimage, paymentHash } = makePreimage()
       invoiceMap.set(paymentHash, { preimage, paymentHash })
-      return { bolt11: `lnbc${amountSats}test${paymentHash.slice(0, 16)}`, paymentHash }
+      return { bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'), paymentHash }
     },
     async checkInvoice(paymentHash: string) {
       const entry = invoiceMap.get(paymentHash)

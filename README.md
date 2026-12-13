@@ -10,7 +10,7 @@
 [![Node](https://img.shields.io/badge/Node-%3E%3D22-green)](https://nodejs.org/)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/TheCryptoDonkey?logo=githubsponsors&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/TheCryptoDonkey)
 
-**Make any API payable.** HTTP 402 middleware for TypeScript services and AI agents. Accept Lightning (L402), Cashu, LNURLcash bearer notes and x402 payments with Express, Hono, Deno, Bun or Cloudflare Workers.
+**Make any API payable.** HTTP 402 middleware for TypeScript services and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash bearer notes and x402 payments with Express, Hono, Deno, Bun or Cloudflare Workers.
 
 [Website and interactive demo](https://forgesworn.github.io/toll-booth/) · [Quick start](https://forgesworn.github.io/toll-booth/docs/quickstart.html) · [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.html) · [Agent guide](https://forgesworn.github.io/toll-booth/docs/agent-integration.html) · [llms.txt](https://forgesworn.github.io/toll-booth/llms.txt)
 
@@ -129,10 +129,10 @@ curl -H "Authorization: L402 <macaroon>:<preimage>" http://localhost:3000/api/jo
 
 - **L402 protocol** - industry-standard HTTP 402 payment flow with macaroon credentials
 - **Multiple Lightning backends** - Phoenixd, LND, CLN, LNbits, NWC (any Nostr Wallet Connect wallet)
-- **Alternative payment methods** - Cashu ecash tokens and xcashu (custom JSON offer) direct-header payments
+- **Alternative payment methods** - Cashu ecash tokens and xcashu (NUT-18 CBOR offer) direct-header payments
 - **LNURLcash bearer notes** - accepts a note URL as specified by the proposed [LUD-25 (lnurl/luds#301)](https://github.com/lnurl/luds/pull/301) in an `X-LNURLcash` header. One rotate at the mint is the verification, the double-spend check and the transfer of ownership.
-- **IETF Payment authentication** - implements [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/), an expired IETF Internet-Draft for HTTP payment authentication. HMAC-bound stateless challenges with Lightning settlement.
-- **x402 stablecoin payments** - use a compatible client and facilitator. [Check amount units and network IDs](docs/site/payments/x402.md) before settlement.
+- **MPP Lightning** - [Payment HTTP authentication](https://www.ietf.org/archive/id/draft-httpauth-payment-01.txt) with single-use charge credentials, payment receipts and optional `Payment-Authorization`.
+- **x402 stablecoin payments** - [quote exact USDC in atomic units](docs/site/payments/x402.md) and connect a facilitator for verification and settlement.
 - **Cashu-only mode** - no Lightning node required; ideal for serverless and edge deployments
 - **Credit system** - pre-paid balance with volume discount tiers
 - **Free tier** - configurable daily allowance (IP-hashed, no PII stored)
@@ -310,7 +310,7 @@ const booth = new Booth({
 })
 ```
 
-Check client compatibility first. The booth uses a `creqA` prefix with a JSON payload. [NUT-18](https://cashubtc.github.io/nuts/18/) specifies CBOR for this form of [NUT-24](https://cashubtc.github.io/nuts/24/) offer. See the [decoder compatibility check](docs/site/payments/xcashu.md).
+The [NUT-24](https://cashubtc.github.io/nuts/24/) header carries a [NUT-18](https://cashubtc.github.io/nuts/18/) `creqA` request encoded as CBOR. For a client that still expects the old JSON payload, temporarily set `xcashu.legacyJson: true`. [402-mcp 4.6.0](https://github.com/forgesworn/402-mcp/releases/tag/v4.6.0) reads both.
 
 Clients pay by sending `X-Cashu: cashuB...` tokens in the request header. Proofs are verified and swapped at the configured mint(s) using cashu-ts.
 
@@ -374,7 +374,7 @@ A note pays for the request and the surplus becomes credit against that settleme
 
 No Lightning node is required. `meltNoteToLightning({noteUrl, createInvoice})` sweeps a note onto your own node when you do have one; it returns as soon as the mint accepts the melt, with a LUD-21 `verifyUrl` to poll, because the note is only burned once the outgoing payment actually settles. A note worth a whole number of sats is melted into an invoice from `createInvoice` for that value. Mints that follow the current LUD-25 pay only an invoice for a note's exact value, or one that states no amount, so for a note that is not a whole number of sats (say 21500 msat) also pass `createAmountlessInvoice: () => Promise<string>`, returning a BOLT-11 invoice from your node that states no amount. The helper checks that invoice before it goes to the mint and refuses one stating any amount other than the note's exact value. A current mint then pays the note's exact value; an older mint pays the whole-sat floor. The result's `amountSats` (the note's value rounded down) and `amountMsat` (its exact value) describe the note and are not receipts, so credit what your node records as received for the invoice. None of the built-in backends offers an amountless invoice yet, so write this callback against your node's own API. Without it, such a note is melted into a whole-sat-floor invoice from `createInvoice`, as before: older mints accept that and current ones refuse it. When the refusal is that the invoice is not for the note's exact value, the error says the note is not a whole number of sats and names `createAmountlessInvoice`, and the note stays outstanding and spendable. Any other failure, such as a timeout or a note already spent, is reported as the mint gave it, and the melt may still be in flight.
 
-### IETF Payment (draft-ryan-httpauth-payment-01)
+### MPP Lightning and IETF Payment (draft-httpauth-payment-01)
 
 The [MPP core protocol](https://mpp.dev/protocol) now references `draft-httpauth-payment-01`. See the [Lightning charge compatibility test and limits](docs/site/payments/ietf-payment.md) before choosing a client.
 
@@ -394,7 +394,9 @@ const booth = new Booth({
 })
 ```
 
-Implements the [IETF Payment authentication scheme](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/) from draft-ryan-httpauth-payment-01, an expired IETF Internet-Draft (not a standard). Challenges are stateless (HMAC-SHA256 bound, no database lookup on verify), with JCS-encoded charge requests and timing-safe validation. The 402 response includes a `WWW-Authenticate: Payment` header alongside the L402 challenge, so clients can use whichever scheme they support.
+The booth checks the BOLT11 amount, payment hash and expiry, binds each offer to its route and stores the issued hash against the challenge ID. The [Payment draft](https://www.ietf.org/archive/id/draft-httpauth-payment-01.txt) remains an Internet-Draft. Clients can use the Lightning charge or L402. If your API already uses `Authorization`, set `ietfPayment.header` to `'Payment-Authorization'`. Only set `forwardBearer: true` when the configured upstream should receive the caller's Bearer token.
+
+Supply a public OpenAPI 3.1 document in `openApi` to serve `GET /openapi.json` with [MPP discovery](https://mpp.dev/extensions/discovery) and `x-toll-price`. Enable `discovery: true` for the separate multi-rail catalogue, including LNURLcash mint hosts. [Agent integration](docs/site/docs/agent-integration.md) covers both.
 
 ---
 
@@ -444,10 +446,10 @@ Each backend implements the `LightningBackend` interface (`createInvoice` + `che
 | **Language** | Go binary | TypeScript middleware |
 | **Deployment** | Standalone reverse proxy | Embeds in your app, or runs as a gateway in front of any HTTP service |
 | **Lightning node** | Requires LND | Phoenixd, LND, CLN, LNbits, NWC, or none (ecash-only) |
-| **Payment rails** | Lightning only | Lightning, Cashu ecash, xcashu (custom JSON offer), LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301), x402 stablecoins, IETF Payment - simultaneously |
-| **IETF Payment** | No | Yes - [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/) with stateless HMAC challenges |
+| **Payment rails** | Lightning only | Lightning, Cashu ecash, xcashu (NUT-18 CBOR offer), LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301), x402 stablecoins, IETF Payment - simultaneously |
+| **IETF Payment** | No | Yes - [draft-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-httpauth-payment/) with HMAC-bound Lightning charges |
 | **x402 stablecoins** | No | Yes - USDC on Base, Polygon via pluggable facilitator |
-| **Cashu ecash** | No | Yes - redeemCashu callback + xcashu (custom JSON offer) direct-header rail |
+| **Cashu ecash** | No | Yes - redeemCashu callback + xcashu (NUT-18 CBOR offer) direct-header rail |
 | **LNURLcash notes** | No | Yes - proposed LUD-25 bearer notes in an `X-LNURLcash` header, settled with one rotate |
 | **Credit system** | No | Pre-paid balance with volume discount tiers |
 | **Framework adapters** | N/A (standalone proxy) | Express, Web Standard (Deno/Bun/Workers), Hono |
@@ -460,36 +462,26 @@ For a detailed comparison with all alternatives, see [docs/comparison.md](docs/c
 
 ## x402 stablecoin payments
 
-Offer stablecoin payments alongside Lightning and Cashu. The booth sends a cent count and the configured network name in `Payment-Required`. [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) uses atomic token units and CAIP-2 network IDs. [Check the conversion](docs/site/payments/x402.md) in your client and settlement verifier before granting credit.
+Prices and the ledger use whole US cents. The [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) offer uses CAIP-2 networks and atomic token units. On Base, `usd: 5` becomes `"50000"` for six-decimal USDC on `eip155:8453`. Install `@x402/core` to use the optional SDK bridge. Configure your own facilitator URL.
 
 ```typescript
-import { Booth, type X402Facilitator } from '@forgesworn/toll-booth'
-import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
-
-// You supply the settlement check. `verify` must confirm on-chain that `payload`
-// paid the quoted cents converted to atomic units of the correct asset and network
-// to `requirements.payTo`. This placeholder fails closed: it accepts nothing
-// until you replace it with a call to your facilitator or chain node.
-const myFacilitator: X402Facilitator = {
-  async verify(payload, _requirements) {
-    return { valid: false, txHash: '', amount: 0, sender: payload.sender }
-  },
-}
+import { Booth, x402Facilitator } from '@forgesworn/toll-booth'
+import { HTTPFacilitatorClient } from '@x402/core/server'
 
 const booth = new Booth({
   adapter: 'express',
-  backend: phoenixdBackend({ url: 'http://localhost:9740', password: process.env.PHOENIXD_PASSWORD! }),
   x402: {
-    receiverAddress: '0x1234...abcd',
+    receiverAddress: process.env.USDC_RECEIVER!,
     network: 'base',
-    facilitator: myFacilitator, // verifies on-chain settlement
+    publicOrigin: 'https://api.example.com',
+    facilitator: x402Facilitator(new HTTPFacilitatorClient({ url: process.env.FACILITATOR_URL! })),
   },
-  pricing: { '/api/resource': { sats: 10, usd: 5 } }, // price in both currencies
+  pricing: { '/api/resource': { usd: 5 } },
   upstream: 'http://localhost:8080',
 })
 ```
 
-The 402 challenge includes both `WWW-Authenticate` (L402) and `Payment-Required` (x402) headers. Clients choose their preferred rail. x402 payments settle into the same credit system as Lightning — volume discount tiers apply regardless of payment method.
+The bridge calls `verify` and `settle` before granting access. A successful response includes `Payment-Response`. For a custom verifier, check the [migration guide](docs/site/payments/x402.md) before enabling payments. Remove any earlier manual conversion of the wire amount.
 
 The unique value of toll-booth isn't any single payment rail. It's the **middleware layer**: gating, credit accounting, free tiers, volume discounts, upstream proxying, and macaroon credentials — all framework-agnostic, all runtime-agnostic, all payment-rail agnostic. Payment protocols are pluggable rails. toll-booth is the booth.
 

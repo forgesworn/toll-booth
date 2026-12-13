@@ -31,6 +31,7 @@ function setBalance(balances: Map<string, DualBalance>, paymentHash: string, cur
 
 export function memoryStorage(): StorageBackend {
   const balances = new Map<string, DualBalance>()
+  const challenges = new Map<string, { paymentHash: string; expiresAt: number }>()
   const invoices = new Map<string, StoredInvoiceRecord>()
   const invoiceIps = new Map<string, string>()
   const settled = new Map<string, string | undefined>()
@@ -39,6 +40,13 @@ export function memoryStorage(): StorageBackend {
   const receipts = new Map<string, ReceiptRecord>()
 
   return {
+    paymentChallenges: {
+      put(id, paymentHash, expiresAt) { challenges.set(id, { paymentHash, expiresAt }) },
+      get(id) {
+        const row = challenges.get(id)
+        return row && row.expiresAt > Date.now() ? row.paymentHash : undefined
+      },
+    },
     receipts: {
       atomic: fn => fn(),
       put: record => { receipts.set(record.id, { ...record }) },
@@ -184,7 +192,9 @@ export function memoryStorage(): StorageBackend {
     },
 
     pruneExpiredInvoices(maxAgeMs: number): number {
-      const cutoff = new Date(Date.now() - maxAgeMs).toISOString()
+      const now = Date.now()
+      for (const [id, row] of challenges) if (row.expiresAt <= now) challenges.delete(id)
+      const cutoff = new Date(now - maxAgeMs).toISOString()
       let pruned = 0
       for (const [hash, inv] of invoices) {
         if (inv.createdAt < cutoff && !claims.has(hash)) {
@@ -333,6 +343,7 @@ export function memoryStorage(): StorageBackend {
     },
 
     close(): void {
+      challenges.clear()
       balances.clear()
       invoices.clear()
       invoiceIps.clear()

@@ -4,13 +4,19 @@ import { memoryStorage } from '../storage/memory.js'
 import type { X402Facilitator, X402ChallengeWire, X402PaymentWire } from '../core/x402-types.js'
 import { X402_VERSION } from '../core/x402-types.js'
 
+const receiverAddress = '0x' + '3'.repeat(40)
+const sender = '0x' + '1'.repeat(40)
+const nonce = '0x' + '2'.repeat(64)
+const signature = '0x' + 'b'.repeat(130)
+const txHash = '0x' + 'a'.repeat(64)
+
 function mockFacilitator(): X402Facilitator {
   return {
     verify: vi.fn().mockResolvedValue({
       valid: true,
-      txHash: '0x' + 'a'.repeat(62),
-      amount: 500,
-      sender: '0xsender',
+      txHash,
+      amount: 5,
+      sender,
     }),
   }
 }
@@ -21,22 +27,22 @@ function v2PaymentHeader(overrides?: Partial<{ value: string; from: string; nonc
     x402Version: X402_VERSION,
     accepted: {
       scheme: 'exact',
-      network: 'base',
-      amount: overrides?.value ?? '500',
+      network: 'eip155:8453',
+      amount: overrides?.value ?? '50000',
       asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
-      payTo: '0xreceiver',
+      payTo: receiverAddress,
       maxTimeoutSeconds: 3600,
-      extra: {},
+      extra: { name: 'USD Coin', version: '2' },
     },
     payload: {
-      signature: '0xsig',
+      signature,
       authorization: {
-        from: overrides?.from ?? '0xsender',
-        to: '0xreceiver',
-        value: overrides?.value ?? '500',
+        from: overrides?.from ?? sender,
+        to: receiverAddress,
+        value: overrides?.value ?? '50000',
         validAfter: '0',
         validBefore: String(Math.floor(Date.now() / 1000) + 3600),
-        nonce: overrides?.nonce ?? '0xnonce1',
+        nonce: overrides?.nonce ?? nonce,
       },
     },
   }
@@ -51,7 +57,7 @@ describe('x402 integration flow', () => {
       pricing: { '/api/test': { sats: 100, usd: 5 } },
       storage: memoryStorage(),
       x402: {
-        receiverAddress: '0xreceiver',
+        receiverAddress,
         network: 'base',
         facilitator: mockFacilitator(),
       },
@@ -71,13 +77,13 @@ describe('x402 integration flow', () => {
       expect(encoded).toBeDefined()
       const decoded = JSON.parse(Buffer.from(encoded!, 'base64').toString()) as X402ChallengeWire
       expect(decoded.x402Version).toBe(X402_VERSION)
-      expect(decoded.accepts[0].payTo).toBe('0xreceiver')
-      expect(decoded.accepts[0].amount).toBe('5')
+      expect(decoded.accepts[0].payTo).toBe(receiverAddress)
+      expect(decoded.accepts[0].amount).toBe('50000')
 
       // Human-readable body also present
       const x402 = result.body.x402 as Record<string, unknown>
       expect(x402).toBeDefined()
-      expect(x402.receiver).toBe('0xreceiver')
+      expect(x402.receiver).toBe(receiverAddress)
       expect(x402.amount_usd).toBe(5)
     }
 
@@ -92,7 +98,7 @@ describe('x402 integration flow', () => {
       pricing: { '/api/test': { sats: 100, usd: 5 } },
       storage: memoryStorage(),
       x402: {
-        receiverAddress: '0xreceiver',
+        receiverAddress,
         network: 'base',
         facilitator,
         creditMode: true,
@@ -107,7 +113,7 @@ describe('x402 integration flow', () => {
 
     expect(result.action).toBe('proxy')
     if (result.action === 'proxy') {
-      expect(result.creditBalance).toBe(495) // 500 - 5
+      expect(result.creditBalance).toBe(0)
     }
 
     booth.close()
@@ -121,7 +127,7 @@ describe('x402 integration flow', () => {
       pricing: { '/api/test': { sats: 100, usd: 5 } },
       storage: memoryStorage(),
       x402: {
-        receiverAddress: '0xreceiver',
+        receiverAddress,
         network: 'base',
         facilitator,
         creditMode: false,
@@ -147,27 +153,27 @@ describe('x402 integration flow', () => {
     booth.close()
   })
 
-  it('x402 credit mode: pays once, debits across multiple requests', async () => {
-    const facilitator = mockFacilitator()
+  it('legacy x402 credit mode: pays once, debits across multiple requests', async () => {
+    const facilitator = { async verify() { return { valid: true, amount: 500, sender, txHash } } }
     const booth = new Booth({
       adapter: 'express',
       upstream: 'http://localhost:3000',
       pricing: { '/api/test': { sats: 100, usd: 5 } },
       storage: memoryStorage(),
       x402: {
-        receiverAddress: '0xreceiver',
+        receiverAddress,
         network: 'base',
         facilitator,
         creditMode: true,
       },
     })
 
-    const header = v2PaymentHeader()
+    const header = JSON.stringify({ signature, sender, amount: 500, network: 'base', nonce })
 
     // First request with payment -- should settle credits and debit
     const result1 = await booth['engine'].handle({
       method: 'GET', path: '/api/test',
-      headers: { 'payment-signature': header }, ip: '127.0.0.1',
+      headers: { 'x-payment': header }, ip: '127.0.0.1',
     })
     expect(result1.action).toBe('proxy')
     if (result1.action === 'proxy') {
@@ -177,7 +183,7 @@ describe('x402 integration flow', () => {
     // Second request -- same payment, credits already settled, debit again
     const result2 = await booth['engine'].handle({
       method: 'GET', path: '/api/test',
-      headers: { 'payment-signature': header }, ip: '127.0.0.1',
+      headers: { 'x-payment': header }, ip: '127.0.0.1',
     })
     expect(result2.action).toBe('proxy')
     if (result2.action === 'proxy') {
@@ -195,7 +201,7 @@ describe('x402 integration flow', () => {
       pricing: { '/api/test': { sats: 100, usd: 5 } },
       storage: memoryStorage(),
       x402: {
-        receiverAddress: '0xreceiver',
+        receiverAddress,
         network: 'base',
         facilitator,
         creditMode: true,

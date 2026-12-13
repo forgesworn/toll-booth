@@ -1,3 +1,4 @@
+import { simulatedInvoice } from '../backends/simulator.js'
 // src/core/toll-booth.test.ts
 import { describe, it, expect, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
@@ -1209,7 +1210,7 @@ describe('x402 credential on sats-only route', () => {
     const storage = memoryStorage()
     const engine = createTollBooth(makeConfig({
       pricing: { '/route': 21 },  // sats only
-      rails: [createX402Rail({ receiverAddress: '0xreceiver', network: 'base', facilitator, storage })],
+      rails: [createX402Rail({ receiverAddress: '0x' + '3'.repeat(40), network: 'base', facilitator, storage })],
       storage,
     }))
     return { engine, facilitator, storage }
@@ -1240,7 +1241,7 @@ describe('IETF charge credential route binding', () => {
     const storage = memoryStorage()
     const backend: LightningBackend = {
       createInvoice: vi.fn().mockImplementation(async (amountSats: number) => ({
-        bolt11: `lnbc${amountSats}n1mock`,
+        bolt11: simulatedInvoice(amountSats, paymentHash, 'bc'),
         paymentHash,
       })),
       checkInvoice: vi.fn().mockResolvedValue({ paid: true, preimage }),

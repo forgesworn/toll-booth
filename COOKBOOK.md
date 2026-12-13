@@ -143,10 +143,12 @@ const booth = new Booth({
 
 ## Recipe 6: Multi-rail (Lightning + xcashu + x402 simultaneously)
 
-The client uses whichever rail it supports. Credits, free tiers, and volume discounts apply identically across all rails.
+The buyer chooses a supported rail. The x402 exact offer below is for one request. Install `@x402/core` and configure your own facilitator.
 
 ```typescript
-import { X402Facilitator } from '@forgesworn/toll-booth'
+import { Booth, x402Facilitator } from '@forgesworn/toll-booth'
+import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
+import { HTTPFacilitatorClient } from '@x402/core/server'
 
 const booth = new Booth({
   adapter: 'express',
@@ -155,7 +157,8 @@ const booth = new Booth({
   x402: {
     receiverAddress: process.env.RECEIVER_ADDRESS!,  // EVM address for USDC
     network: 'base',
-    facilitator: myFacilitator,
+    publicOrigin: 'https://api.example.org',
+    facilitator: x402Facilitator(new HTTPFacilitatorClient({ url: process.env.FACILITATOR_URL! })),
   },
   pricing: { '/api': { sats: 10, usd: 1 } },  // dual-currency pricing
   upstream: 'http://localhost:8080',

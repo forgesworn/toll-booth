@@ -28,6 +28,7 @@ The `Booth` constructor accepts a config object with `adapter` plus all `BoothCo
 
 | Option | Default | Purpose |
 | --- | --- | --- |
+| `openApi` | unset | Serve a public OpenAPI 3.1 document with pricing and MPP Lightning offers at `/openapi.json`. Only supply fields intended for public disclosure. |
 | `discovery` | false | Publish the route catalogue at `GET /.well-known/toll-booth`. |
 | `receipts` | false | Issue `X-Payment-Receipt` and a private `X-Receipt-Token` for read-only lookup. |
 | `resolvePrice` | unset | Quote a positive price using the normalised request and tier. |
@@ -54,12 +55,14 @@ At least one payment method is required. Multiple rails can be active simultaneo
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `x402` | `X402RailConfig` | The offer uses cents and the configured network name. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
-| `xcashu` | `XCashuConfig` | xcashu (custom JSON offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`) and `onProofsReceived` callback. |
+| `x402` | `X402RailConfig` | Prices use cents. The v2 offer uses atomic units and CAIP-2 network IDs. Use `x402Facilitator(client)` with an SDK facilitator. Set `publicOrigin` for absolute URLs and optionally `bazaar(path, method)` for discovery. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
+| `xcashu` | `XCashuConfig` | xcashu (NUT-18 CBOR offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`), `onProofsReceived` and `legacyJson` (default `false`). |
 | `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
-| `ietfPayment` | `IETFPaymentConfig` | Payment authentication using the expired draft-ryan-httpauth-payment-01. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
-| `ietfSession` | `SessionConfig` | IETF Payment session intent for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
+| `ietfPayment` | `IETFPaymentConfig` | MPP Lightning charge using draft-httpauth-payment-01. Default `Authorization`. Set `header: 'Payment-Authorization'` for separate app credentials. `forwardBearer: true` also passes the app Bearer token to the configured proxy upstream in this mode. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
+| `ietfSession` | `SessionConfig` | toll-booth session extension for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
 | `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
+
+For MPP charges, custom storage must implement `paymentChallenges.put(id, paymentHash, expiresAt)` and `paymentChallenges.get(id)`. Use Unix milliseconds for expiry, return `undefined` for missing or expired entries and prune expired rows. Share the challenge and settlement stores across workers. The built-in memory and SQLite stores include this interface. Drain outstanding challenges before upgrading from a version without this store.
 
 NWC is configured through `nwcBackend()` as the operator's Lightning backend.
 toll-booth never accepts a payer's NWC connection URI. An NWC URI is a

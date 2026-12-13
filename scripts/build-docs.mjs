@@ -29,7 +29,7 @@ const methods = [
   ['xcashu', 'Present Cashu proofs in a single request header.'],
   ['LNURLcash', 'Accept a bearer note with one rotation at the mint.'],
   ['x402', 'Quote in US cents and verify stablecoin settlement.'],
-  ['IETF Payment', 'Explore the Payment draft and streaming sessions.']
+  ['IETF Payment', 'Accept MPP Lightning charges with a separate payment header.']
 ]
 const pages = Object.entries(groups).flatMap(([group, slugs]) => slugs.map((slug, i) => {
   const path = group + '/' + slug

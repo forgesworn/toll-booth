@@ -17,7 +17,8 @@ Install `@forgesworn/toll-booth` as an ES module. Use Node.js 22.13 or later for
 ## Price and reconcile
 
 - `pricingFromOpenApi(spec)` imports literal paths with `x-toll-price`. The [example contract](../openapi.json) describes an illustrative forecast service. There is no shared hosted forecast endpoint.
-- `withPaymentMetadata(spec, pricing)` adds price metadata and 402 responses. Methods on a path share a price.
+- `withPaymentMetadata(spec, pricing, { lightning: true })` adds price metadata, MPP Lightning offers and 402 responses. Set `dynamic: true` for variable amounts. Methods on a path share a price.
+- `x402Facilitator(client)` connects an x402 SDK client that verifies and settles exact EVM payments.
 - `resolvePrice` quotes a request. `measureCost` reconciles eligible credit requests from trusted metrics.
 - `booth.pendingPayments()` lists unfinished operations. After verifying the upstream outcome, call `booth.resolvePayment(id, actualCost)` once. This settles the local ledger. It never repeats a wallet operation.
 

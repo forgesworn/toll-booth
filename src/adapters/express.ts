@@ -61,6 +61,8 @@ export interface ExpressMiddlewareConfig {
   responseHeaders?: Record<string, string>
   /** Timeout in milliseconds for upstream proxy requests (default: 30000). */
   upstreamTimeout?: number
+  /** Explicit opt-in for upstream API authentication. */
+  forwardBearer?: boolean
   /**
    * Custom callback to extract client IP from the request.
    * Use this for platform-specific IP resolution.
@@ -182,7 +184,7 @@ export function createExpressMiddleware(
         }
         // Client-supplied X-Toll-* / X-Credit-Balance headers are stripped;
         // only the engine's verified values reach the upstream.
-        const fwdHeaders = applyUpstreamTollHeaders(stripProxyRequestHeaders(incomingHeaders), result.headers)
+        const fwdHeaders = applyUpstreamTollHeaders(stripProxyRequestHeaders(incomingHeaders, config.forwardBearer), result.headers)
 
         const init: RequestInit & { duplex?: string } = {
           method: req.method,
