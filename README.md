@@ -129,10 +129,10 @@ curl -H "Authorization: L402 <macaroon>:<preimage>" http://localhost:3000/api/jo
 
 - **L402 protocol** - industry-standard HTTP 402 payment flow with macaroon credentials
 - **Multiple Lightning backends** - Phoenixd, LND, CLN, LNbits, NWC (any Nostr Wallet Connect wallet)
-- **Alternative payment methods** - Cashu ecash tokens and xcashu (NUT-24) direct-header payments
+- **Alternative payment methods** - Cashu ecash tokens and xcashu (custom JSON offer) direct-header payments
 - **LNURLcash bearer notes** - accepts a note URL as specified by the proposed [LUD-25 (lnurl/luds#301)](https://github.com/lnurl/luds/pull/301) in an `X-LNURLcash` header. One rotate at the mint is the verification, the double-spend check and the transfer of ownership.
 - **IETF Payment authentication** - implements [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/), an expired IETF Internet-Draft for HTTP payment authentication. HMAC-bound stateless challenges with Lightning settlement.
-- **x402 stablecoin payments** - accepts [x402](https://x402.org) on-chain stablecoin payments (USDC on Base, Polygon) alongside Lightning and Cashu simultaneously
+- **x402 stablecoin payments** - use a compatible client and facilitator. [Check amount units and network IDs](docs/site/payments/x402.md) before settlement.
 - **Cashu-only mode** - no Lightning node required; ideal for serverless and edge deployments
 - **Credit system** - pre-paid balance with volume discount tiers
 - **Free tier** - configurable daily allowance (IP-hashed, no PII stored)
@@ -294,7 +294,7 @@ const booth = new Booth({
 
 No Lightning node, no channels, no liquidity management. Ideal for serverless and edge deployments.
 
-### xcashu (Cashu ecash via NUT-24)
+### xcashu (direct Cashu tokens)
 
 ```typescript
 import { Booth } from '@forgesworn/toll-booth'
@@ -309,6 +309,8 @@ const booth = new Booth({
   upstream: 'http://localhost:3000',
 })
 ```
+
+Check client compatibility first. The booth uses a `creqA` prefix with a JSON payload. [NUT-18](https://cashubtc.github.io/nuts/18/) specifies CBOR for this form of [NUT-24](https://cashubtc.github.io/nuts/24/) offer. See the [decoder compatibility check](docs/site/payments/xcashu.md).
 
 Clients pay by sending `X-Cashu: cashuB...` tokens in the request header. Proofs are verified and swapped at the configured mint(s) using cashu-ts.
 
@@ -373,6 +375,8 @@ A note pays for the request and the surplus becomes credit against that settleme
 No Lightning node is required. `meltNoteToLightning({noteUrl, createInvoice})` sweeps a note onto your own node when you do have one; it returns as soon as the mint accepts the melt, with a LUD-21 `verifyUrl` to poll, because the note is only burned once the outgoing payment actually settles. A note worth a whole number of sats is melted into an invoice from `createInvoice` for that value. Mints that follow the current LUD-25 pay only an invoice for a note's exact value, or one that states no amount, so for a note that is not a whole number of sats (say 21500 msat) also pass `createAmountlessInvoice: () => Promise<string>`, returning a BOLT-11 invoice from your node that states no amount. The helper checks that invoice before it goes to the mint and refuses one stating any amount other than the note's exact value. A current mint then pays the note's exact value; an older mint pays the whole-sat floor. The result's `amountSats` (the note's value rounded down) and `amountMsat` (its exact value) describe the note and are not receipts, so credit what your node records as received for the invoice. None of the built-in backends offers an amountless invoice yet, so write this callback against your node's own API. Without it, such a note is melted into a whole-sat-floor invoice from `createInvoice`, as before: older mints accept that and current ones refuse it. When the refusal is that the invoice is not for the note's exact value, the error says the note is not a whole number of sats and names `createAmountlessInvoice`, and the note stays outstanding and spendable. Any other failure, such as a timeout or a note already spent, is reported as the mint gave it, and the melt may still be in flight.
 
 ### IETF Payment (draft-ryan-httpauth-payment-01)
+
+The [MPP core protocol](https://mpp.dev/protocol) now references `draft-httpauth-payment-01`. See the [Lightning charge compatibility test and limits](docs/site/payments/ietf-payment.md) before choosing a client.
 
 ```typescript
 import { Booth } from '@forgesworn/toll-booth'
@@ -440,10 +444,10 @@ Each backend implements the `LightningBackend` interface (`createInvoice` + `che
 | **Language** | Go binary | TypeScript middleware |
 | **Deployment** | Standalone reverse proxy | Embeds in your app, or runs as a gateway in front of any HTTP service |
 | **Lightning node** | Requires LND | Phoenixd, LND, CLN, LNbits, NWC, or none (ecash-only) |
-| **Payment rails** | Lightning only | Lightning, Cashu ecash, xcashu (NUT-24), LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301), x402 stablecoins, IETF Payment - simultaneously |
+| **Payment rails** | Lightning only | Lightning, Cashu ecash, xcashu (custom JSON offer), LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301), x402 stablecoins, IETF Payment - simultaneously |
 | **IETF Payment** | No | Yes - [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/) with stateless HMAC challenges |
 | **x402 stablecoins** | No | Yes - USDC on Base, Polygon via pluggable facilitator |
-| **Cashu ecash** | No | Yes - redeemCashu callback + xcashu (NUT-24) direct-header rail |
+| **Cashu ecash** | No | Yes - redeemCashu callback + xcashu (custom JSON offer) direct-header rail |
 | **LNURLcash notes** | No | Yes - proposed LUD-25 bearer notes in an `X-LNURLcash` header, settled with one rotate |
 | **Credit system** | No | Pre-paid balance with volume discount tiers |
 | **Framework adapters** | N/A (standalone proxy) | Express, Web Standard (Deno/Bun/Workers), Hono |
@@ -456,14 +460,14 @@ For a detailed comparison with all alternatives, see [docs/comparison.md](docs/c
 
 ## x402 stablecoin payments
 
-[x402](https://x402.org) is Coinbase's HTTP 402 payment protocol for on-chain stablecoins. toll-booth speaks it natively. A single deployment accepts Lightning **and** x402 stablecoins **and** Cashu — simultaneously. The seller doesn't care how they get paid. They just want paid.
+Offer stablecoin payments alongside Lightning and Cashu. The booth sends a cent count and the configured network name in `Payment-Required`. [x402 v2](https://github.com/x402-foundation/x402/blob/main/specs/x402-specification-v2.md) uses atomic token units and CAIP-2 network IDs. [Check the conversion](docs/site/payments/x402.md) in your client and settlement verifier before granting credit.
 
 ```typescript
 import { Booth, type X402Facilitator } from '@forgesworn/toll-booth'
 import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
 
 // You supply the settlement check. `verify` must confirm on-chain that `payload`
-// paid `requirements.amount` of `requirements.asset` on `requirements.network`
+// paid the quoted cents converted to atomic units of the correct asset and network
 // to `requirements.payTo`. This placeholder fails closed: it accepts nothing
 // until you replace it with a call to your facilitator or chain node.
 const myFacilitator: X402Facilitator = {

@@ -6,9 +6,9 @@ Start with the wallet your buyers already have and the settlement work your serv
 | --- | --- | --- |
 | [L402](../payments/lightning.md) | Macaroon and Lightning preimage | Lightning invoice backend |
 | [Cashu redemption](../payments/cashu.md) | Token for a pending challenge | Redemption callback, durable claims |
-| [xcashu](../payments/xcashu.md) | Token in X-Cashu | Accepted Cashu mint URLs |
+| [xcashu](../payments/xcashu.md) | Token in X-Cashu | Accepted mint URLs and a client that reads the booth's JSON offer |
 | [LNURLcash](../payments/lnurlcash.md) | Bearer note in X-LNURLcash | Accepted mint hosts and secure replacement custody |
-| [x402](../payments/x402.md) | Signed stablecoin payment | Receiver, network and settlement verifier |
+| [x402](../payments/x402.md) | Signed stablecoin payment | Receiver, network and verifier with matching amount units |
 | [IETF Payment](../payments/ietf-payment.md) | Payment credential | Compatible draft client and Lightning backend |
 
 ## Example decisions

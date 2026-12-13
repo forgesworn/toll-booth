@@ -1,6 +1,10 @@
 # Use the IETF Payment draft with Lightning
 
-This implementation targets the expired `draft-ryan-httpauth-payment-01` Internet-Draft. Confirm the exact draft version with your client. A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+This implementation targets the expired [draft-ryan-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-ryan-httpauth-payment/). A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+
+The [Machine Payments Protocol (MPP)](https://mpp.dev/protocol) now points to [draft-httpauth-payment-01](https://datatracker.ietf.org/doc/draft-httpauth-payment/). Both names end in `-01`. Check the full name and the [Lightning method](https://mpp.dev/payment-methods/lightning) your client implements.
+
+With toll-booth 6.7.1 and `mppx` 0.22.14, we tested a simulated charge using the default `Authorization` header. The client parsed the challenge, serialised the credential and read the success receipt. Replaying the credential returned 402. This test used a simulated preimage and a local upstream stub. Real wallet payments and sessions need separate tests. The booth does not implement the newer [Payment-Authorization option](https://mpp.dev/protocol/credentials) for APIs that already use `Authorization`.
 
 ## Inspect an offer
 
