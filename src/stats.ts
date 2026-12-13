@@ -1,5 +1,26 @@
 // src/stats.ts
+import type { Currency } from './core/payment-rail.js'
 import type { PaymentEvent, RequestEvent, ChallengeEvent } from './types.js'
+
+export interface UsageTotal {
+  rail: string
+  currency: Currency
+  payments: number
+  credited: number
+  requests: number
+  consumed: number
+  refunded: number
+}
+
+/** Operator-owned aggregate counters. No paths, credentials or client identifiers. */
+export interface UsageStore {
+  add(delta: UsageTotal): void
+  totals(): UsageTotal[]
+}
+
+function empty(rail: string, currency: Currency): UsageTotal {
+  return { rail, currency, payments: 0, credited: 0, requests: 0, consumed: 0, refunded: 0 }
+}
 
 /** Maximum number of distinct endpoint paths tracked in stats. */
 const MAX_TRACKED_ENDPOINTS = 1000
@@ -7,7 +28,7 @@ const MAX_TRACKED_ENDPOINTS = 1000
 /**
  * Aggregate statistics snapshot from a toll-booth instance.
  *
- * All counters are in-memory and reset on restart — no PII is stored.
+ * The legacy counters are process-local. Only usage totals support persistence.
  */
 export interface BoothStats {
   /** ISO 8601 timestamp when the booth started. */
@@ -35,6 +56,9 @@ export interface BoothStats {
     totalConsumed: number
   }
 
+  /** Paid usage in sats or US cents, including prior runs when persistence is enabled. */
+  usage: UsageTotal[]
+
   /** Per-endpoint breakdown of usage. */
   endpoints: Record<string, { requests: number; satsConsumed: number }>
 }
@@ -56,8 +80,20 @@ export class StatsCollector {
   }
   private endpoints = new Map<string, { requests: number; satsConsumed: number }>()
 
-  constructor() {
+  private readonly usage = new Map<string, UsageTotal>()
+
+  constructor(private readonly store?: UsageStore) {
     this.upSince = new Date().toISOString()
+  }
+
+  private add(delta: UsageTotal): void {
+    if (this.store) return this.store.add(delta)
+    const key = delta.currency + ':' + delta.rail
+    const total = this.usage.get(key) ?? empty(delta.rail, delta.currency)
+    for (const field of ['payments', 'credited', 'requests', 'consumed', 'refunded'] as const) {
+      total[field] += delta[field]
+    }
+    this.usage.set(key, total)
   }
 
   /** Record a proxied request (authenticated or free tier). */
@@ -69,23 +105,49 @@ export class StatsCollector {
       this.requests.freeTier++
     }
 
+    const currency = event.currency ?? 'sat'
+    const amount = event.authenticated ? (event.amount ?? event.satsDeducted) : 0
+    const sats = currency === 'sat' ? amount : 0
     // Truncate endpoint path to prevent unbounded key growth from crafted URLs
     const endpoint = event.endpoint.length > 256 ? event.endpoint.slice(0, 256) : event.endpoint
     const existing = this.endpoints.get(endpoint)
     if (existing) {
       existing.requests++
-      existing.satsConsumed += event.satsDeducted
+      existing.satsConsumed += sats
     } else if (this.endpoints.size < MAX_TRACKED_ENDPOINTS) {
-      this.endpoints.set(endpoint, { requests: 1, satsConsumed: event.satsDeducted })
+      this.endpoints.set(endpoint, { requests: 1, satsConsumed: sats })
     }
 
-    this.revenue.totalConsumed += event.satsDeducted
+    this.revenue.totalConsumed += sats
+    if (event.authenticated) {
+      this.add({ ...empty(event.rail ?? 'l402', currency), requests: 1, consumed: amount })
+    }
   }
 
-  /** Record a Lightning invoice settlement (credit granted). */
+  recordAdjustment(rail: string, currency: Currency, endpoint: string, delta: number): void {
+    if (currency === 'sat') {
+      this.revenue.totalConsumed += delta
+      const totals = this.endpoints.get(endpoint.slice(0, 256))
+      if (totals) totals.satsConsumed += delta
+    }
+    this.add({ ...empty(rail, currency), consumed: delta })
+  }
+
+  recordRefund(rail: string, amountSats: number): void {
+    this.add({ ...empty(rail, 'sat'), refunded: amountSats })
+  }
+
+  /** Count a new settlement once in its own payment unit. */
   recordPayment(event: PaymentEvent): void {
-    this.revenue.invoicesPaid++
-    this.revenue.totalCredited += event.amountSats
+    const rail = event.rail ?? 'l402'
+    const currency = event.currency ?? 'sat'
+    const credited = event.amount ?? event.amountSats
+    if (rail === 'cashu') this.revenue.cashuRedemptions++
+    if (currency === 'sat') {
+      if (['l402', 'ietf-payment', 'ietf-session'].includes(rail)) this.revenue.invoicesPaid++
+      this.revenue.totalCredited += credited
+    }
+    this.add({ ...empty(rail, currency), payments: 1, credited })
   }
 
   /** Record a 402 challenge issued. */
@@ -97,6 +159,7 @@ export class StatsCollector {
   recordCashuRedemption(amountSats: number): void {
     this.revenue.cashuRedemptions++
     this.revenue.totalCredited += amountSats
+    this.add({ ...empty('cashu', 'sat'), payments: 1, credited: amountSats })
   }
 
   /** Return a frozen snapshot of current statistics. */
@@ -108,6 +171,7 @@ export class StatsCollector {
 
     return {
       upSince: this.upSince,
+      usage: this.store?.totals() ?? Array.from(this.usage.values(), total => ({ ...total })),
       requests: { ...this.requests },
       revenue: { ...this.revenue },
       endpoints,

@@ -35,6 +35,14 @@ export function lndBackend(config: LndConfig): LightningBackend {
   }
 
   return {
+    async healthCheck() {
+      const res = await fetch(`${baseUrl}/v1/getinfo`, {
+        headers: { 'Grpc-Metadata-macaroon': macaroonHex },
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      await res.body?.cancel()
+      return res.ok
+    },
     async createInvoice(amountSats: number, memo?: string): Promise<Invoice> {
       const res = await fetch(`${baseUrl}/v1/invoices`, {
         method: 'POST',

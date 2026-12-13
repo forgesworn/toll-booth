@@ -8,7 +8,7 @@ import type { PaymentRail, PriceInfo, PricingEntry } from './payment-rail.js'
 export const PAYMENT_HASH_RE = /^[0-9a-f]{64}$/
 
 /** Random per-process key for {@link hashIp} when no key is supplied. */
-const PROCESS_IP_HASH_KEY = randomBytes(32)
+let processIpHashKey: Uint8Array | undefined
 
 /**
  * Derive the {@link hashIp} key from a deployment's root key, so IP hashes
@@ -27,7 +27,7 @@ export function deriveIpHashKey(rootKey: string): Buffer {
  * HMAC under a secret key, so the IPv4 space cannot be brute-forced
  * without it. When no key is given a random per-process key is used.
  */
-export function hashIp(ip: string, key: Uint8Array = PROCESS_IP_HASH_KEY): string {
+export function hashIp(ip: string, key: Uint8Array = (processIpHashKey ??= randomBytes(32))): string {
   const day = new Date().toISOString().slice(0, 10)
   return createHmac('sha256', key).update(`${day}:${ip}`).digest('hex').slice(0, 32)
 }
@@ -55,6 +55,7 @@ export type TollBoothResult =
     reconcileId?: string
   }
   | { action: 'challenge'; status: 400 | 401 | 402 | 429; headers: Record<string, string>; body: Record<string, unknown> }
+  | { action: 'respond'; status: 200; headers: Record<string, string>; body: Record<string, unknown> }
   | { action: 'pass'; upstream: string; headers: Record<string, string> }
   | { action: 'blocked'; status: 403; body: Record<string, unknown> }
 
@@ -94,6 +95,7 @@ export interface TollBoothCoreConfig {
   countryHeader?: string
   onPayment?: (event: PaymentEvent) => void
   onRequest?: (event: RequestEvent) => void
+  onAdjustment?: (event: { rail: string; currency: import('./payment-rail.js').Currency; endpoint: string; delta: number }) => void
   onChallenge?: (event: ChallengeEvent) => void
 }
 

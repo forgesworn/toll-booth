@@ -67,6 +67,10 @@ export { renderPaymentPage, renderErrorPage } from './payment-page.js'
 // Geo-fencing
 export { OFAC_SANCTIONED, isBlockedCountry } from './geo-fence.js'
 
+export { paymentSimulator } from './backends/simulator.js'
+export { checkBackend, failoverBackend } from './backends/failover.js'
+export type { InvoiceRoutes } from './backends/failover.js'
+
 // Backends (re-exported for convenience — prefer subpath imports for tree-shaking)
 export { phoenixdBackend } from './backends/phoenixd.js'
 export type { PhoenixdConfig } from './backends/phoenixd.js'
@@ -84,4 +88,4 @@ export type {
   LightningBackend, Invoice, InvoiceStatus, PricingTable, BoothConfig,
   CreditTier, PaymentEvent, RequestEvent, ChallengeEvent, EventHandler,
 } from './types.js'
-export type { BoothStats } from './stats.js'
+export type { BoothStats, UsageTotal, UsageStore } from './stats.js'

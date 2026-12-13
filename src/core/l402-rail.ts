@@ -104,9 +104,10 @@ export function createL402Rail(config: L402RailConfig): PaymentRail {
       // If settleWithCredit loses a race, another request already settled — continue.
       // Use a random settlement secret rather than the raw preimage to avoid
       // leaking the bearer credential via getSettlementSecret / invoice-status.
+      let credited = false
       if (!storage.isSettled(paymentHash)) {
         const secret = randomBytes(32).toString('hex')
-        storage.settleWithCredit(paymentHash, creditBalance, secret)
+        credited = storage.settleWithCredit(paymentHash, creditBalance, secret)
       }
 
       // Return current balance — engine will debit and check sufficiency
@@ -117,6 +118,7 @@ export function createL402Rail(config: L402RailConfig): PaymentRail {
         paymentId: paymentHash,
         mode: 'credit',
         creditBalance: remaining,
+        settlement: credited ? { id: paymentHash, amount: creditBalance } : null,
         currency: 'sat',
         customCaveats: verification.customCaveats,
       }

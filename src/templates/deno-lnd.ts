@@ -36,9 +36,9 @@ const booth = new Booth({
   trustProxy: true,
 })
 
-const middleware = booth.middleware as (req: Request) => Promise<Response>
-const invoiceStatus = booth.invoiceStatusHandler as (req: Request) => Promise<Response>
-const createInvoice = booth.createInvoiceHandler as (req: Request) => Promise<Response>
+const middleware = booth.middleware
+const invoiceStatus = booth.invoiceStatusHandler
+const createInvoice = booth.createInvoiceHandler
 
 const port = parseInt(Deno.env.get('PORT') ?? '3000', 10)
 console.log(\`${ctx.projectName} listening on :\${port}\`)

@@ -126,14 +126,14 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
   // so one request could be refunded against another's (higher) price.
   const MAX_ESTIMATED_COSTS = 10_000
   const MAX_AGE_MS = 60_000
-  const estimatedCosts = new Map<string, { paymentHash: string; cost: number; ts: number; currency: Currency }>()
+  const estimatedCosts = new Map<string, { paymentHash: string; cost: number; ts: number; currency: Currency; rail: string; endpoint: string }>()
 
   // Payment ids already reported through onPayment, bounded so that it
   // cannot grow without limit; the oldest id is forgotten first.
   const MAX_SEEN_PAYMENTS = 10_000
   const seenPayments = new Set<string>()
 
-  function recordEstimate(paymentHash: string, cost: number, currency: Currency): string {
+  function recordEstimate(paymentHash: string, cost: number, currency: Currency, rail: string, endpoint: string): string {
     if (estimatedCosts.size >= MAX_ESTIMATED_COSTS) {
       const now = Date.now()
       for (const [key, entry] of estimatedCosts) {
@@ -146,7 +146,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       }
     }
     const id = randomBytes(16).toString('hex')
-    estimatedCosts.set(id, { paymentHash, cost, ts: Date.now(), currency })
+    estimatedCosts.set(id, { paymentHash, cost, ts: Date.now(), currency, rail, endpoint })
     return id
   }
 
@@ -358,6 +358,12 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
           }
 
           if (result.authenticated) {
+            if (result.mode === 'session' && result.sessionClosed) {
+              return { action: 'respond', status: 200,
+                headers: { ...result.responseHeaders, 'Cache-Control': 'private, no-store' },
+                body: { closed: true } }
+            }
+
             // Pick cost in the rail's currency. If the route has no price in
             // the authenticating rail's currency, reject with a fresh
             // challenge — never default to zero, which would proxy the
@@ -412,16 +418,20 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
                 : undefined
 
             // Fire onPayment once per payment id (first time seen)
-            if (!seenPayments.has(result.paymentId)) {
+            const settlement = result.settlement
+            const paymentHash = settlement?.id ?? result.paymentId
+            if (settlement !== null && !seenPayments.has(paymentHash)) {
               if (seenPayments.size >= MAX_SEEN_PAYMENTS) {
                 seenPayments.delete(seenPayments.values().next().value as string)
               }
-              seenPayments.add(result.paymentId)
-              const creditedAmount = (remaining ?? 0) + cost
+              seenPayments.add(paymentHash)
+              const creditedAmount = settlement?.amount ?? result.amountPaid ?? ((remaining ?? 0) + cost)
               observe(config.onPayment, {
                 timestamp: new Date().toISOString(),
-                paymentHash: result.paymentId,
-                amountSats: creditedAmount,
+                paymentHash,
+                rail: rail.type,
+                amount: creditedAmount,
+                amountSats: result.currency === 'sat' ? creditedAmount : 0,
                 currency: result.currency,
               })
             }
@@ -431,7 +441,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
             // credits table, so adjusting credits for them would mint a
             // balance nobody paid for.
             const reconcileId = result.mode === 'credit'
-              ? recordEstimate(result.paymentId, cost, result.currency)
+              ? recordEstimate(result.paymentId, cost, result.currency, rail.type, path)
               : undefined
 
             // Build response headers
@@ -481,7 +491,8 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
             observe(config.onRequest, {
               timestamp: new Date().toISOString(),
               endpoint: path,
-              satsDeducted: cost,
+              rail: rail.type, amount: cost,
+              satsDeducted: result.currency === 'sat' ? cost : 0,
               remainingBalance: remaining ?? 0,
               latencyMs: Date.now() - start,
               authenticated: true,
@@ -545,13 +556,20 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       if (key === undefined || entry === undefined) {
         return { adjusted: false, newBalance: storage.balance(paymentHash), delta: 0 }
       }
+      if (!Number.isSafeInteger(actualCost) || actualCost < 0 || actualCost > entry.cost * 10) {
+        return { adjusted: false, newBalance: storage.balance(paymentHash, entry.currency), delta: 0 }
+      }
       // Each estimate is reconciled at most once.
       estimatedCosts.delete(key)
       const delta = entry.cost - actualCost
       if (delta === 0) {
         return { adjusted: false, newBalance: storage.balance(paymentHash, entry.currency), delta: 0 }
       }
+      const before = storage.balance(paymentHash, entry.currency)
       const newBalance = storage.adjustCredits(paymentHash, delta, entry.currency)
+      observe(config.onAdjustment, {
+        rail: entry.rail, currency: entry.currency, endpoint: entry.endpoint, delta: before - newBalance,
+      })
       if (delta < 0) {
         const unit = entry.currency === 'usd' ? 'cents' : 'sats'
         console.warn(`[toll-booth] Reconciliation: additional charge of ${-delta} ${unit} for ${paymentHash}, new balance ${newBalance}`)

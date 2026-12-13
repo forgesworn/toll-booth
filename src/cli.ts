@@ -3,7 +3,10 @@
 
 const command = process.argv[2]
 
-if (command === 'demo') {
+if (command === 'doctor') {
+  const { runDoctor } = await import('./doctor.js')
+  await runDoctor(process.argv[3])
+} else if (command === 'demo') {
   const { startDemo } = await import('./demo.js')
   await startDemo()
 } else if (command === 'init') {
@@ -13,6 +16,7 @@ if (command === 'demo') {
   console.log('Usage: toll-booth <command>')
   console.log('')
   console.log('Commands:')
+  console.log('  doctor  Check a local configuration module, storage and Lightning connectivity')
   console.log('  demo    Start a self-contained demo server with mock Lightning')
   console.log('  init    Scaffold a new toll-booth project')
   console.log('')
