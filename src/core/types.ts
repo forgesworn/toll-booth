@@ -65,7 +65,29 @@ export interface ReconcileResult {
   delta: number
 }
 
-export interface TollBoothCoreConfig {
+export interface PricingOptions {
+  /** Serve GET /.well-known/toll-booth without issuing an invoice. */
+  discovery?: boolean
+  /** Journal each debit and serve authenticated, read-only receipts. */
+  receipts?: boolean
+  /** Compute a quote from the configured tier and non-payment headers. */
+  resolvePrice?: (input: {
+    path: string; method: string; tier?: string; price: PriceInfo; headers: Headers
+  }) => PriceInfo | number | Promise<PriceInfo | number>
+  /** Meter trusted upstream results for credit payments. Undefined keeps the estimate. */
+  measureCost?: (input: ResponseMetrics & {
+    path: string; tier?: string; estimate: number; currency: import('./payment-rail.js').Currency
+  }) => number | undefined
+}
+
+export interface ResponseMetrics {
+  headers: Headers
+  status: number
+  elapsedMs: number
+  bytes?: number
+}
+
+export interface TollBoothCoreConfig extends PricingOptions {
   /** Lightning backend. Optional when Cashu-only mode is used. */
   backend?: LightningBackend
   storage: StorageBackend

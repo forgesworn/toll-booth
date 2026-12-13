@@ -104,6 +104,8 @@ export interface SettleResult {
 export interface PaymentRail {
   type: string
   creditSupported: boolean
+  /** Bare public mint hosts suitable for discovery. */
+  mintHosts?: readonly string[]
   /** Returns true if this rail can generate a challenge for the given price. */
   canChallenge?(price: PriceInfo): boolean
   challenge(route: string, price: PriceInfo): Promise<ChallengeFragment>

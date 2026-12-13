@@ -9,7 +9,8 @@ import { canonicalisePath } from './request-path.js'
 import type { Currency, PriceInfo, PricingEntry, TieredPricing } from './payment-rail.js'
 import { deriveIpHashKey, hashIp } from './types.js'
 import { assertValidRootKey } from '../macaroon.js'
-import { isTollHeader } from '../adapters/proxy-headers.js'
+import { cataloguePath, receiptPath, priceCatalogue, validPrice } from './discovery.js'
+import { isTollHeader, stripProxyRequestHeaders } from '../adapters/proxy-headers.js'
 import type { TollBoothRequest, TollBoothResult, TollBoothCoreConfig, ReconcileResult } from './types.js'
 
 export interface TollBoothEngine {
@@ -100,6 +101,9 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
   const pricingKeySources = new Map<string, string>()
   for (const [route, entry] of Object.entries(config.pricing ?? {})) {
     const key = pricingKey(route)
+    if ((config.discovery && key === cataloguePath) || (config.receipts && key === receiptPath)) {
+      throw new Error('Route reserved for payment metadata: ' + route)
+    }
     const existing = pricingKeySources.get(key)
     if (existing !== undefined) {
       throw new Error(`Pricing routes "${existing}" and "${route}" collide after path normalisation — configure only one.`)
@@ -192,6 +196,9 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         }
       }
 
+      if (config.discovery && priceKey === cataloguePath && (req.method === 'GET' || req.method === 'HEAD')) {
+        return { action: 'respond', status: 200, headers: {}, body: priceCatalogue(config, rails) }
+      }
       const pricedEntry = pricingByPath[priceKey]
 
       // Inner helper: issue a multi-rail 402 challenge for this route
@@ -245,6 +252,8 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         }
 
         challengeBody.message = 'Payment required.'
+
+        if (config.resolvePrice) challengeBody.price = normalisedPrice
 
         // Include normalised tiers map for tiered routes
         if (pricedEntry !== undefined && isTieredPricing(pricedEntry)) {
@@ -343,6 +352,24 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         priceInfo = normalisePricing(pricedEntry)
       } else {
         priceInfo = { sats: defaultAmount }
+      }
+
+      if (config.resolvePrice) {
+        try {
+          const headers = new Headers()
+          for (const [key, value] of Object.entries(req.headers)) {
+            if (value !== undefined) headers.set(key, value)
+          }
+          const safe = stripProxyRequestHeaders(headers)
+          safe.delete('cookie')
+          const quote = await config.resolvePrice({
+            path, method: req.method, tier: resolvedTier, price: { ...priceInfo }, headers: safe,
+          })
+          if (!validPrice(quote)) throw new Error('Invalid price')
+          priceInfo = normalisePricing(quote)
+        } catch {
+          return { action: 'challenge', status: 400, headers: {}, body: { error: 'Unable to quote request' } }
+        }
       }
 
       // Try each rail

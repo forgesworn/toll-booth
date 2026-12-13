@@ -197,7 +197,9 @@ export interface SessionConfig {
 /**
  * Configuration for a toll-booth instance.
  */
-export interface BoothConfig {
+import type { PricingOptions } from './core/types.js'
+
+export interface BoothConfig extends PricingOptions {
   /** Persist aggregate paid usage by rail and currency in the configured storage. */
   persistStats?: boolean
 

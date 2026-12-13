@@ -120,6 +120,7 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
   return {
     type: 'lnurlcash',
     creditSupported: true,
+    mintHosts: [...hosts],
 
     canChallenge(price: PriceInfo): boolean {
       return price.sats !== undefined
