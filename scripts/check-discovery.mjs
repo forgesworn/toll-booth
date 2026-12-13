@@ -59,8 +59,9 @@ for (const [name, query, pattern] of [
   checks[name] = async () => {
     const data = new URLSearchParams({ libraryId: '/' + project, query, type: 'txt' })
     const text = await (await request(api + 'context?' + data)).text()
-    if (/\bStripe\b|app\.use\(tollBooth\(config\)\)/i.test(text.split('###')[0])) throw Error('Stale Context7 rules')
+    const stale = /\bStripe\b|app\.use\(tollBooth\(config\)\)/i.test(text.split('###')[0])
     if (!pattern.test(text.slice(text.indexOf('###')))) throw Error('Expected example absent')
+    if (stale) throw Error('Snippet matched but Context7 maintainer rules still contain incorrect advice')
     return 'matched'
   }
 }

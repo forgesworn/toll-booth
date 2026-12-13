@@ -17,3 +17,7 @@ Check the receipt with its private token and examine `pendingPayments()`. Reconc
 Run `npx @forgesworn/toll-booth doctor ./booth.config.mjs` on a trusted local module exporting the booth options. This executes the module and may contact the configured backend. Redact credentials before sharing diagnostics. To isolate routing from backend availability, repeat the [local probe](quickstart.md).
 
 [Report a security issue privately](https://github.com/forgesworn/toll-booth/blob/main/SECURITY.md).
+
+## Upgrading an existing server
+
+Check the [migration notes](https://github.com/forgesworn/toll-booth/blob/main/docs/migration.md) and [release history](https://github.com/forgesworn/toll-booth/releases). Back up the ledger and signing key together. Verify a pre-upgrade credential, remaining credit and a fresh purchase on a staging copy before switching traffic.
