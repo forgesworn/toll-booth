@@ -1,3 +1,11 @@
+## 6.7.0 (2026-12-13)
+
+### Features
+
+- add price discovery, metered billing and recoverable payment receipts (#143)
+
+
+
 ## 6.6.0 (2026-12-13)
 
 ### Features
