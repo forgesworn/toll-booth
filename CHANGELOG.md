@@ -1,3 +1,11 @@
+## 6.7.1 (2026-12-13)
+
+### Bug Fixes
+
+- publish tested payment guides and correct AI discovery metadata (#144)
+
+
+
 ## 6.7.0 (2026-12-13)
 
 ### Features
