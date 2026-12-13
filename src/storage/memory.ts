@@ -88,6 +88,11 @@ export function memoryStorage(): StorageBackend {
       return settled.get(paymentHash)
     },
 
+    repairInvoiceSecret(paymentHash, secret) {
+      if (invoices.has(paymentHash) && settled.has(paymentHash) && settled.get(paymentHash) === undefined &&
+          getBalance(balances, paymentHash, 'sat') > 0) settled.set(paymentHash, secret)
+    },
+
     claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean {
       if (settled.has(paymentHash) || claims.has(paymentHash)) return false
       claims.set(paymentHash, {

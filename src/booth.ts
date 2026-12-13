@@ -190,15 +190,15 @@ export class Booth {
       rails,
       onPayment: (event) => {
         stats.recordPayment(event)
-        userOnPayment?.(event)
+        return userOnPayment?.(event)
       },
       onRequest: (event) => {
         stats.recordRequest(event)
-        userOnRequest?.(event)
+        return userOnRequest?.(event)
       },
       onChallenge: (event) => {
         stats.recordChallenge(event)
-        userOnChallenge?.(event)
+        return userOnChallenge?.(event)
       },
     })
 
@@ -326,6 +326,7 @@ export class Booth {
         const credited = await redeemFn(leasedClaim.token, leasedClaim.paymentHash)
         // Guard against overpayment (same check as handleCashuRedeem)
         const invoice = this.storage.getInvoice(leasedClaim.paymentHash)
+        if (!Number.isSafeInteger(credited) || credited < 0) continue
         if (invoice?.amountSats !== undefined && credited > invoice.amountSats) {
           console.warn(
             `[toll-booth] Recovery: rejecting overpayment for ${leasedClaim.paymentHash}: ` +
@@ -333,7 +334,7 @@ export class Booth {
           )
           continue
         }
-        if (this.storage.settleWithCredit(leasedClaim.paymentHash, credited)) {
+        if (this.storage.settleWithCredit(leasedClaim.paymentHash, credited, randomBytes(32).toString('hex'))) {
           recovered++
         }
       } catch {

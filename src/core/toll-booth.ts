@@ -1,4 +1,5 @@
 // src/core/toll-booth.ts
+import { observe } from './observe.js'
 import { randomBytes } from 'node:crypto'
 import { FreeTier, CreditFreeTier, type IFreeTier } from '../free-tier.js'
 import { isBlockedCountry } from '../geo-fence.js'
@@ -194,7 +195,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       const pricedEntry = pricingByPath[priceKey]
 
       // Inner helper: issue a multi-rail 402 challenge for this route
-      async function issueChallenge(): Promise<TollBoothResult> {
+      async function issueChallenge(normalisedPrice = normalisedPricing[priceKey] ?? { sats: defaultAmount }): Promise<TollBoothResult> {
         // Rate-limit pre-check: avoid calling backend.createInvoice for IPs
         // already over the cap. Otherwise the LSP/Phoenixd mints an invoice
         // we immediately throw away.
@@ -214,8 +215,6 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
 
         const challengeHeaders: Record<string, string> = {}
         const challengeBody: Record<string, unknown> = {}
-
-        const normalisedPrice = normalisedPricing[priceKey] ?? { sats: defaultAmount }
 
         // HEAD requests return a lightweight price probe without creating
         // invoices or storing state. Useful for lnget --dry-run and indexers.
@@ -306,7 +305,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
           l402Data.status_token = statusToken
         }
 
-        config.onChallenge?.({
+        observe(config.onChallenge, {
           timestamp: new Date().toISOString(),
           endpoint: path,
           amountSats: defaultAmount,
@@ -334,7 +333,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         }
 
         // Look up the requested tier
-        if (!(tierKey in pricedEntry)) {
+        if (!Object.hasOwn(pricedEntry, tierKey)) {
           return issueChallenge()
         }
 
@@ -419,7 +418,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
               }
               seenPayments.add(result.paymentId)
               const creditedAmount = (remaining ?? 0) + cost
-              config.onPayment?.({
+              observe(config.onPayment, {
                 timestamp: new Date().toISOString(),
                 paymentHash: result.paymentId,
                 amountSats: creditedAmount,
@@ -479,7 +478,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
               headers['Cache-Control'] = 'private, no-store'
             }
 
-            config.onRequest?.({
+            observe(config.onRequest, {
               timestamp: new Date().toISOString(),
               endpoint: path,
               satsDeducted: cost,
@@ -510,7 +509,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
 
       // No rail authenticated — check free tier
       if (freeTier) {
-        const routeCost = normalisedPricing[priceKey]?.sats ?? defaultAmount
+        const routeCost = priceInfo.sats ?? defaultAmount
 
         // NOTE: Credit-based free tier does not reconcile. The route cost
         // is debited upfront. If actual usage is lower, the difference is
@@ -519,7 +518,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         const check = freeTier.check(hashIp(req.ip, ipHashKey), routeCost)
 
         if (check.allowed) {
-          config.onRequest?.({
+          observe(config.onRequest, {
             timestamp: new Date().toISOString(),
             endpoint: path,
             satsDeducted: freeTier instanceof CreditFreeTier ? routeCost : 0,
@@ -537,7 +536,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         }
       }
 
-      return issueChallenge()
+      return issueChallenge(priceInfo)
     },
 
     reconcile(paymentHash: string, actualCost: number, reconcileId?: string): ReconcileResult {

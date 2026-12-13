@@ -629,6 +629,8 @@ describe('Booth', () => {
 
       booth.close()
       writer.close()
+      const { unlinkSync } = await import('node:fs')
+      unlinkSync(dbPath)
     })
 
     it('rejects unknown paymentHash that has no stored invoice', async () => {

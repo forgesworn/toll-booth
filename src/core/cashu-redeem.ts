@@ -11,6 +11,14 @@ export interface CashuRedeemDeps {
   storage: StorageBackend
 }
 
+/** Only call after verifying the invoice status token. Older startup recovery omitted the secret. */
+export function invoiceSecret(storage: StorageBackend, paymentHash: string): string | undefined {
+  const secret = storage.getSettlementSecret(paymentHash)
+  if (secret !== undefined || !storage.repairInvoiceSecret) return secret
+  storage.repairInvoiceSecret(paymentHash, randomBytes(32).toString('hex'))
+  return storage.getSettlementSecret(paymentHash)
+}
+
 export async function handleCashuRedeem(
   deps: CashuRedeemDeps,
   request: CashuRedeemRequest,
@@ -35,7 +43,7 @@ export async function handleCashuRedeem(
       return {
         success: true,
         credited: 0,
-        tokenSuffix: deps.storage.getSettlementSecret(paymentHash) ?? '',
+        tokenSuffix: invoiceSecret(deps.storage, paymentHash) ?? '',
       }
     }
 
@@ -46,7 +54,7 @@ export async function handleCashuRedeem(
         return {
           success: true,
           credited: 0,
-          tokenSuffix: deps.storage.getSettlementSecret(paymentHash) ?? '',
+          tokenSuffix: invoiceSecret(deps.storage, paymentHash) ?? '',
         }
       }
 
@@ -58,8 +66,8 @@ export async function handleCashuRedeem(
           const credited = await withLeaseKeepAlive(deps.storage, paymentHash, () =>
             deps.redeem(pendingClaim.token, paymentHash),
           )
-          if (credited < 0) {
-            return { success: false, error: 'Redeem callback returned negative amount', status: 500 }
+          if (!Number.isSafeInteger(credited) || credited < 0) {
+            return { success: false, error: 'Redeem callback returned negative or invalid amount', status: 500 }
           }
           if (invoice.amountSats !== undefined && credited > invoice.amountSats) {
             return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 400 }
@@ -69,7 +77,7 @@ export async function handleCashuRedeem(
           return {
             success: true,
             credited: newlySettled ? credited : 0,
-            tokenSuffix: newlySettled ? settlementSecret : deps.storage.getSettlementSecret(paymentHash) ?? '',
+            tokenSuffix: newlySettled ? settlementSecret : invoiceSecret(deps.storage, paymentHash) ?? '',
           }
         } catch {
           return { success: false, state: 'pending', retryAfterMs: 2000 }
@@ -84,8 +92,8 @@ export async function handleCashuRedeem(
       const credited = await withLeaseKeepAlive(deps.storage, paymentHash, () =>
         deps.redeem(token, paymentHash),
       )
-      if (credited < 0) {
-        return { success: false, error: 'Redeem callback returned negative amount', status: 500 }
+      if (!Number.isSafeInteger(credited) || credited < 0) {
+        return { success: false, error: 'Redeem callback returned negative or invalid amount', status: 500 }
       }
       if (invoice.amountSats !== undefined && credited !== invoice.amountSats) {
         console.warn(
@@ -102,7 +110,7 @@ export async function handleCashuRedeem(
       return {
         success: true,
         credited: newlySettled ? credited : 0,
-        tokenSuffix: newlySettled ? settlementSecret : deps.storage.getSettlementSecret(paymentHash) ?? '',
+        tokenSuffix: newlySettled ? settlementSecret : invoiceSecret(deps.storage, paymentHash) ?? '',
       }
     } catch {
       return { success: false, state: 'pending', retryAfterMs: 2000 }

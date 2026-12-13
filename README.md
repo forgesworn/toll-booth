@@ -627,7 +627,7 @@ const booth = new Booth({
 })
 ```
 
-Use these for logging, analytics, webhook dispatch, or feeding a metrics pipeline. They fire synchronously in the request path, so keep them fast. For Hono, these same callbacks are available in the `createTollBooth()` engine config.
+Use these for logging, analytics, webhook dispatch, or feeding a metrics pipeline. They fire synchronously in the request path, so keep them fast. A thrown error or rejected promise produces a warning and leaves the payment flow intact. For Hono, these same callbacks are available in the `createTollBooth()` engine config.
 
 ---
 
