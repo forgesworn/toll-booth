@@ -75,6 +75,15 @@ function nav(current = '') {
   }).join('')
 }
 
+// These are public verification values from the respective HTML tags.
+const ownership = [
+  ['google-site-verification', process.env.GOOGLE_SITE_VERIFICATION],
+  ['msvalidate.01', process.env.BING_SITE_VERIFICATION]
+].filter(([, value]) => value).map(([name, value]) => {
+  assert(/^[A-Za-z0-9_=-]{8,256}$/.test(value), 'Expected only the public content value for ' + name)
+  return '<meta name="' + name + '" content="' + value + '">'
+}).join('\n')
+
 const documents = []
 function layout(path, title, description, content, markdown) {
   const root = path.includes('/') ? '../' : './'
@@ -106,6 +115,7 @@ function layout(path, title, description, content, markdown) {
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${url('social-preview.png')}">
 <meta name="twitter:card" content="summary_large_image">
+${path ? '' : ownership}
 <script type="application/ld+json">${JSON.stringify(data)}</script>
 <script defer src="${root}site.js"></script>
 </head><body>

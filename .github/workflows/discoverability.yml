@@ -18,6 +18,9 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check:docs
+        env:
+          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
+          BING_SITE_VERIFICATION: ${{ vars.BING_SITE_VERIFICATION }}
       - name: Verify public files, package metadata and Context7 answers
         run: npm run check:discovery
         env:
