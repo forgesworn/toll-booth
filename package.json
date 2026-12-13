@@ -1,6 +1,6 @@
 {
   "name": "@forgesworn/toll-booth",
-  "version": "6.7.1",
+  "version": "6.8.0",
   "type": "module",
   "description": "HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.",
   "license": "MIT",

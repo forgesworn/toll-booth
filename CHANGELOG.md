@@ -1,3 +1,11 @@
+## 6.8.0 (2026-12-13)
+
+### Features
+
+- align x402 and Cashu offers, support MPP Lightning and publish payment discovery (#150)
+
+
+
 ## 6.7.1 (2026-12-13)
 
 ### Bug Fixes
