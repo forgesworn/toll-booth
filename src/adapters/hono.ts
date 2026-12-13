@@ -15,7 +15,7 @@ import { handleInvoiceStatus, renderInvoiceStatusHtml } from '../core/invoice-st
 import type { InvoiceStatusDeps } from '../core/invoice-status.js'
 import { handleCashuRedeem } from '../core/cashu-redeem.js'
 import type { CashuRedeemDeps } from '../core/cashu-redeem.js'
-import { applySecurityHeaders, appendVary, applyUpstreamTollHeaders, clientResponseHeaders, isTollHeader, parseForwardedIp } from './proxy-headers.js'
+import { applySecurityHeaders, appendVary, applyUpstreamTollHeaders, clientResponseHeaders, paymentHeaders, isTollHeader, parseForwardedIp } from './proxy-headers.js'
 
 const MAX_BODY_BYTES = 65_536
 
@@ -192,7 +192,7 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
 
     const result = await engine.handle(tollReq)
 
-    if (result.action === 'challenge') {
+    if (result.action === 'challenge' || result.action === 'respond') {
       c.header('Cache-Control', 'no-store')
       c.header('Pragma', 'no-cache')
       c.header('X-Content-Type-Options', 'nosniff')
@@ -221,6 +221,8 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     // the request. Drop client-supplied copies and set the engine's verified
     // values, so a client cannot forge X-Toll-Caveat-* or X-Credit-Balance.
     const forwarded = new Headers(req.headers)
+    for (const name of paymentHeaders) forwarded.delete(name)
+    if (/^(L402|Payment)\s/i.test(forwarded.get('authorization') ?? '')) forwarded.delete('authorization')
     const forged: string[] = []
     forwarded.forEach((_value, name) => { if (isTollHeader(name)) forged.push(name) })
     for (const name of forged) forwarded.delete(name)

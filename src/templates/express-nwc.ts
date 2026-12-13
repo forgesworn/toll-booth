@@ -73,9 +73,9 @@ const booth = new Booth({
   trustProxy: true,
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as express.RequestHandler)
-app.post('/create-invoice', booth.createInvoiceHandler as express.RequestHandler)
-app.use('/', booth.middleware as express.RequestHandler)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 
 const port = parseInt(process.env.PORT ?? '3000', 10)
 const server = app.listen(port, () => {

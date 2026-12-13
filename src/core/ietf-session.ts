@@ -4,6 +4,7 @@
 // Implements the session intent from forgesworn/payment-methods alongside
 // the existing charge intent in ietf-payment.ts.
 
+import { observe } from './observe.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { tryDecodeBolt11 } from 'farrier-kit/bolt11'
 import type { StorageBackend, Session } from '../storage/interface.js'
@@ -146,8 +147,15 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
   const maxDepositSats = config.session.maxDepositSats ?? DEFAULT_MAX_DEPOSIT_SATS
   const pruneIntervalMs = config.session.sessionPruneIntervalMs ?? DEFAULT_PRUNE_INTERVAL_MS
 
+  for (const [key, value] of Object.entries({ maxDurationMs, maxDepositSats, pruneIntervalMs, depositSats: config.session.depositSats ?? 1 })) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid session ${key}`)
+  }
+  if (pruneIntervalMs > 2_147_483_647 || (config.session.depositSats ?? 0) > maxDepositSats) {
+    throw new Error('Session sweep interval or deposit exceeds its limit')
+  }
+
   function emitEvent(event: SessionEvent) {
-    config.onSessionEvent?.(event)
+    observe(config.onSessionEvent, event)
   }
 
   /** Sweep expired sessions: auto-close and attempt refund. */
@@ -243,7 +251,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
     creditSupported: true,
 
     canChallenge(price: PriceInfo): boolean {
-      return price.sats !== undefined
+      return price.sats !== undefined && price.sats > 0 && price.sats <= maxDepositSats
     },
 
     detect(req: TollBoothRequest): boolean {
@@ -261,7 +269,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
     },
 
     async challenge(route: string, price: PriceInfo): Promise<ChallengeFragment> {
-      const depositSats = Math.min(price.sats!, maxDepositSats)
+      const depositSats = Math.min(Math.max(price.sats!, config.session.depositSats ?? 0), maxDepositSats)
       const invoice = await backend.createInvoice(depositSats, `${label}: session deposit for ${route}`)
 
       const ttlSecs = Math.floor(maxDurationMs / 1000)
@@ -322,7 +330,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       }
     },
 
-    async verify(req: TollBoothRequest): Promise<RailVerifyResult> {
+    async verify(req: TollBoothRequest, price?: PriceInfo): Promise<RailVerifyResult> {
       const auth = req.headers.authorization ?? req.headers.Authorization ?? ''
       const token = auth.replace(/^Payment\s+/i, '')
 
@@ -333,7 +341,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
         return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
       }
 
-      const payload = credential.payload as unknown as SessionPayload
+      const payload = credential?.payload as unknown as SessionPayload
       if (!payload?.action) {
         return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
       }
@@ -341,7 +349,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       // --- Bearer auth (most common — used on every request) ---
       if (payload.action === 'bearer') {
         const bearer = payload as SessionBearerPayload
-        if (!bearer.sessionToken) {
+        if (typeof bearer.sessionToken !== 'string' || !bearer.sessionToken) {
           return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
         }
         const session = storage.getSessionByBearer(bearer.sessionToken)
@@ -357,13 +365,14 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
           paymentId: session.sessionId,
           mode: 'session',
           creditBalance: session.balanceSats,
+          settlement: null,
           currency: 'sat',
         }
       }
 
       // --- Open, top-up, close require challenge verification ---
       const challenge = credential.challenge
-      if (!challenge?.id || !challenge.realm || !challenge.method || !challenge.intent || !challenge.request) {
+      if (typeof challenge?.id !== 'string' || challenge.realm !== realm || challenge.method !== 'lightning' || challenge.intent !== 'session' || !challenge.request) {
         return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
       }
 
@@ -406,7 +415,8 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       // --- Open: verify deposit preimage, create session ---
       if (payload.action === 'open') {
         const open = payload as SessionOpenPayload
-        if (!open.preimage || !/^[0-9a-f]{64}$/i.test(open.preimage)) {
+        if (typeof open.preimage !== 'string' || !/^[0-9a-f]{64}$/i.test(open.preimage) ||
+            (open.returnInvoice !== undefined && typeof open.returnInvoice !== 'string')) {
           return { authenticated: false, paymentId: paymentHash, mode: 'credit', currency: 'sat' }
         }
 
@@ -419,7 +429,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
 
         // Check deposit limit
         const depositSats = parseInt(sessionRequest.deposit.amount, 10)
-        if (depositSats > maxDepositSats) {
+        if (!Number.isSafeInteger(depositSats) || depositSats < (price?.sats ?? 1) || depositSats > maxDepositSats || (price && price.sats === undefined)) {
           return { authenticated: false, paymentId: paymentHash, mode: 'credit', currency: 'sat' }
         }
 
@@ -459,6 +469,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
           paymentId: sessionId,
           mode: 'session',
           creditBalance: depositSats,
+          settlement: { id: paymentHash, amount: depositSats },
           currency: 'sat',
           responseHeaders: {
             'X-Session-Token': bearerToken,
@@ -471,7 +482,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       // --- Top-up and close require an existing session ---
       if (payload.action === 'topup') {
         const topup = payload as SessionTopUpPayload
-        if (!topup.sessionToken || !topup.preimage) {
+        if (typeof topup.sessionToken !== 'string' || !topup.sessionToken || typeof topup.preimage !== 'string' || !/^[0-9a-f]{64}$/i.test(topup.preimage)) {
           return { authenticated: false, paymentId: paymentHash, mode: 'credit', currency: 'sat' }
         }
 
@@ -489,7 +500,8 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
 
         // Check deposit cap
         const topupAmount = parseInt(sessionRequest.deposit.amount, 10)
-        if (session.depositSats + topupAmount > maxDepositSats) {
+        if (!Number.isSafeInteger(topupAmount) || topupAmount <= 0 || session.depositSats + topupAmount > maxDepositSats ||
+            Date.parse(session.expiresAt) <= Date.now() || (price && (price.sats === undefined || session.balanceSats + topupAmount < price.sats))) {
           return { authenticated: false, paymentId: session.sessionId, mode: 'credit', currency: 'sat' }
         }
 
@@ -505,7 +517,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
         emitEvent({
           type: 'topup',
           sessionId: session.sessionId,
-          paymentHash: session.paymentHash,
+          paymentHash,
           amountSats: topupAmount,
           balanceSats: newBalance,
           timestamp: new Date().toISOString(),
@@ -516,13 +528,14 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
           paymentId: session.sessionId,
           mode: 'session',
           creditBalance: newBalance,
+          settlement: { id: paymentHash, amount: topupAmount },
           currency: 'sat',
         }
       }
 
       if (payload.action === 'close') {
         const close = payload as SessionClosePayload
-        if (!close.sessionToken) {
+        if (typeof close.sessionToken !== 'string' || !close.sessionToken) {
           return { authenticated: false, paymentId: paymentHash, mode: 'credit', currency: 'sat' }
         }
 
@@ -543,6 +556,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
           paymentId: session.sessionId,
           mode: 'session',
           creditBalance: 0,
+          sessionClosed: true,
           currency: 'sat',
           responseHeaders: {
             'X-Session-Closed': 'true',
@@ -557,6 +571,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
 
     startSweep(): () => void {
       const timer = setInterval(() => { sweepExpired().catch(() => {}) }, pruneIntervalMs)
+      timer.unref?.()
       return () => clearInterval(timer)
     },
 

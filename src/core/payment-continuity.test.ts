@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -96,8 +96,8 @@ it('uses the requested tier for probes, all per-request quotations and free cred
 
 it('keeps a failed observer outside the paid request and challenge flow', async () => {
   const storage = memoryStorage()
-  const paymentHash = hex(), secret = hex()
-  storage.settleWithCredit(paymentHash, 100, secret)
+  const secret = hex()
+  const paymentHash = createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex')
   const fail = () => { throw new Error('observer unavailable') }
   const engine = createTollBooth({ ...config, storage, onPayment: fail, onRequest: async () => fail(), onChallenge: fail })
   expect(await engine.handle(req)).toMatchObject({ status: 402 })

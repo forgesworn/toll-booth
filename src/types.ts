@@ -32,6 +32,9 @@ export interface InvoiceStatus {
  * (e.g. phoenixd, LND, CLN).
  */
 export interface LightningBackend {
+  /** Optional read-only probe for wallets which hide lookup failures. */
+  healthCheck?(): Promise<boolean>
+
   /**
    * Create a new Lightning invoice for the given amount.
    * @param amountSats - Amount in satoshis.
@@ -179,6 +182,8 @@ export interface IETFPaymentConfig {
  * Requires a Lightning backend that supports `sendPayment()` for refunds.
  */
 export interface SessionConfig {
+  /** Purchase more than a single request when opening or topping up. */
+  depositSats?: number
   /** Maximum session duration in milliseconds. Default: 86,400,000 (24 hours). */
   maxSessionDurationMs?: number
   /** Maximum deposit amount in satoshis. Default: 100,000. */
@@ -193,6 +198,9 @@ export interface SessionConfig {
  * Configuration for a toll-booth instance.
  */
 export interface BoothConfig {
+  /** Persist aggregate paid usage by rail and currency in the configured storage. */
+  persistStats?: boolean
+
   /**
    * The Lightning backend to use for invoice creation and status checks.
    * Optional when using Cashu-only mode (`redeemCashu` provided without a backend).
@@ -369,6 +377,8 @@ export interface BoothConfig {
  * A record of a payment event stored for audit and idempotency purposes.
  */
 export interface PaymentEvent {
+  /** Amount in native units (sats or US cents). */
+  amount?: number
   timestamp: string
   paymentHash: string
   amountSats: number
@@ -381,8 +391,11 @@ export interface PaymentEvent {
  * free-tier tracking.
  */
 export interface RequestEvent {
+  /** Amount in native units (sats or US cents). */
+  amount?: number
   timestamp: string
   endpoint: string
+  rail?: string
   satsDeducted: number
   remainingBalance: number
   latencyMs: number
@@ -404,6 +417,7 @@ export interface ChallengeEvent {
  * Optional event handlers for observing toll-booth lifecycle events.
  */
 export type EventHandler = {
+  onSessionEvent?: (event: import('./core/ietf-session.js').SessionEvent) => void
   onPayment?: (event: PaymentEvent) => void
   onRequest?: (event: RequestEvent) => void
   onChallenge?: (event: ChallengeEvent) => void

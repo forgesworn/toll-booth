@@ -1,3 +1,4 @@
+import { observe } from './observe.js'
 import { randomBytes } from 'node:crypto'
 import type { StorageBackend } from '../storage/interface.js'
 import type { CashuRedeemRequest, CashuRedeemResult } from './types.js'
@@ -7,6 +8,7 @@ export const REDEEM_LEASE_MS = 30_000
 const REDEEM_LEASE_RENEW_MS = Math.max(1_000, Math.floor(REDEEM_LEASE_MS / 2))
 
 export interface CashuRedeemDeps {
+  onSettled?: (event: { paymentHash: string; credited: number }) => void
   redeem: (token: string, paymentHash: string) => Promise<number>
   storage: StorageBackend
 }
@@ -74,6 +76,7 @@ export async function handleCashuRedeem(
           }
           const settlementSecret = randomBytes(32).toString('hex')
           const newlySettled = deps.storage.settleWithCredit(paymentHash, credited, settlementSecret)
+          if (newlySettled) observe(deps.onSettled, { paymentHash, credited })
           return {
             success: true,
             credited: newlySettled ? credited : 0,
@@ -107,6 +110,7 @@ export async function handleCashuRedeem(
       }
       const settlementSecret = randomBytes(32).toString('hex')
       const newlySettled = deps.storage.settleWithCredit(paymentHash, credited, settlementSecret)
+      if (newlySettled) observe(deps.onSettled, { paymentHash, credited })
       return {
         success: true,
         credited: newlySettled ? credited : 0,

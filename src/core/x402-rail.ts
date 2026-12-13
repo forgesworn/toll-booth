@@ -186,9 +186,10 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
         // Credit mode: persist balance to storage (mirrors L402 rail's settleWithCredit).
         // Generate a random settlement secret; the txHash is public on-chain
         // and must never be used as a bearer credential.
+        let credited = !creditMode
         if (creditMode && storage && !storage.isSettled(result.txHash)) {
           const settlementSecret = randomBytes(32).toString('hex')
-          storage.settleWithCredit(result.txHash, result.amount, settlementSecret, 'usd')
+          credited = storage.settleWithCredit(result.txHash, result.amount, settlementSecret, 'usd')
         }
 
         const creditBalance = creditMode && storage
@@ -200,6 +201,7 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
           paymentId: result.txHash,
           mode: creditMode ? 'credit' : 'per-request',
           creditBalance,
+          settlement: credited ? { id: result.txHash, amount: result.amount } : null,
           currency: 'usd',
         }
       } catch {

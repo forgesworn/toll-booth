@@ -35,6 +35,20 @@ jobs:
       - run: npm audit --omit=dev
       - run: npm audit --audit-level=critical
 
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install runtime test tools
+        run: npm install --prefix "$RUNNER_TEMP/runtimes" --no-audit --no-fund deno@2.6.10 bun@1.3.13
+      - name: Test tarball, quick starts, Deno, Bun and Cloudflare workerd
+        run: PATH="$RUNNER_TEMP/runtimes/node_modules/.bin:$PATH" npm run test:package
+
   integration:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test

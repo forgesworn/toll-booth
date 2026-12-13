@@ -45,9 +45,9 @@ const booth = new Booth({
   upstream: 'http://localhost:8080',  // your existing API
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as express.RequestHandler)
-app.post('/create-invoice', booth.createInvoiceHandler as express.RequestHandler)
-app.use('/', booth.middleware as express.RequestHandler)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 
 app.listen(3000)
 ```
@@ -183,9 +183,9 @@ const booth = new Booth({
   rootKey: process.env.ROOT_KEY,      // 64 hex chars, required for production
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as express.RequestHandler)
-app.post('/create-invoice', booth.createInvoiceHandler as express.RequestHandler)
-app.use('/', booth.middleware as express.RequestHandler)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 
 app.listen(3000)
 ```
@@ -193,11 +193,12 @@ app.listen(3000)
 ### Web Standard (Deno / Bun / Workers)
 
 ```typescript
-import { Booth } from '@forgesworn/toll-booth'
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 import { lndBackend } from '@forgesworn/toll-booth/backends/lnd'
 
 const booth = new Booth({
   adapter: 'web-standard',
+  storage: memoryStorage(), // disposable example, use durable storage for real credits
   backend: lndBackend({
     url: 'https://localhost:8080',
     macaroon: process.env.LND_MACAROON!,
@@ -528,6 +529,8 @@ Deploy toll-booth as a sidecar (Docker Compose, Kubernetes) or as a standalone g
 
 ## Production checklist
 
+The [operator guide](docs/operations.md) covers the doctor command, local simulator, Lightning failover, streaming sessions and persistent usage totals.
+
 - **Set a persistent `rootKey`** (64 hex chars / 32 bytes). Without it, a random key is generated per restart and all existing macaroons become invalid. Generate one with: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 - Use a persistent database. With `Booth`, set `dbPath` (default: `./toll-booth.db`; mutually exclusive with `storage`). With `createTollBooth()`, pass a `storage` such as `sqliteStorage({ path })`. See [docs/configuration.md](docs/configuration.md#storage).
 - Enable `strictPricing: true` to prevent unpriced routes from bypassing billing.
@@ -609,13 +612,13 @@ const booth = new Booth({
 
   // Fired once per payment hash on first successful authentication
   onPayment: (event) => {
-    console.log(`Received ${event.amountSats} sats via ${event.rail} (${event.paymentHash})`)
+    console.log(`Received ${event.amount} ${event.currency} via ${event.rail} (${event.paymentHash})`)
     // event: { timestamp, paymentHash, amountSats, currency, rail }
   },
 
   // Fired on every authenticated or free-tier request
   onRequest: (event) => {
-    console.log(`${event.endpoint} -${event.satsDeducted} sats, ${event.remainingBalance} remaining`)
+    console.log(`${event.endpoint} -${event.amount ?? event.satsDeducted} ${event.currency ?? 'sat'}, ${event.remainingBalance} remaining`)
     // event: { timestamp, endpoint, satsDeducted, remainingBalance, latencyMs, authenticated, currency, tier }
   },
 
@@ -646,9 +649,9 @@ const booth = new Booth({
   upstream: 'http://localhost:8080',
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as express.RequestHandler)
-app.post('/create-invoice', booth.createInvoiceHandler as express.RequestHandler)
-app.use('/', booth.middleware as express.RequestHandler)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 
 // /api/premium and /api/generate are gated (402 if no credits)
 // /api/search, /health, /docs, etc. pass through free
@@ -658,7 +661,7 @@ Alternatively, mount the middleware on a specific path prefix so it only runs fo
 
 ```typescript
 // Only requests under /api/paid go through toll-booth
-app.use('/api/paid', booth.middleware as express.RequestHandler)
+app.use('/api/paid', booth.middleware)
 
 // These routes are completely unaffected
 app.get('/api/free', (req, res) => res.json({ free: true }))

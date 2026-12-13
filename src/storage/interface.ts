@@ -34,6 +34,9 @@ export interface Session {
 }
 
 export interface StorageBackend {
+  invoiceRoutes?: import('../backends/failover.js').InvoiceRoutes
+  /** Optional per-rail totals. Used only when the operator enables persistent stats. */
+  usageStore?: import('../stats.js').UsageStore
   credit(paymentHash: string, amount: number, currency?: Currency): void
   debit(paymentHash: string, amount: number, currency?: Currency): DebitResult
   balance(paymentHash: string, currency?: Currency): number

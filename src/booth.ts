@@ -1,5 +1,6 @@
 // src/booth.ts
-import type { BoothConfig, EventHandler } from './types.js'
+import { observe } from './core/observe.js'
+import type { BoothConfig, EventHandler, PaymentEvent } from './types.js'
 import { normalisePricingTable } from './core/payment-rail.js'
 import type { PaymentRail } from './core/payment-rail.js'
 import type { StorageBackend } from './storage/interface.js'
@@ -12,6 +13,7 @@ import { assertValidRootKey } from './macaroon.js'
 import { createX402Rail } from './core/x402-rail.js'
 import { createXCashuRail } from './core/xcashu-rail.js'
 import { createLnurlcashRail } from './core/lnurlcash-rail.js'
+import { createIETFSessionRail } from './core/ietf-session.js'
 import { createIETFPaymentRail } from './core/ietf-payment.js'
 import { sqliteStorage } from './storage/sqlite.js'
 import { StatsCollector } from './stats.js'
@@ -52,8 +54,11 @@ function hasLowEntropy(hexKey: string): boolean {
 
 export type AdapterType = 'express' | 'web-standard'
 
-export interface BoothOptions extends BoothConfig {
-  adapter: AdapterType
+type Handler<A extends AdapterType> = A extends 'express'
+  ? ReturnType<typeof createExpressMiddleware> : ReturnType<typeof createWebStandardMiddleware>
+
+export interface BoothOptions<A extends AdapterType = AdapterType> extends BoothConfig {
+  adapter: A
   storage?: StorageBackend
 }
 
@@ -72,13 +77,13 @@ export interface BoothOptions extends BoothConfig {
  * app.use('/*', booth.middleware)
  * ```
  */
-export class Booth {
-  readonly middleware: unknown
-  readonly invoiceStatusHandler: unknown
-  readonly createInvoiceHandler: unknown
-  readonly cashuRedeemHandler?: unknown
+export class Booth<A extends AdapterType = AdapterType> {
+  readonly middleware: Handler<A>
+  readonly invoiceStatusHandler: Handler<A>
+  readonly createInvoiceHandler: Handler<A>
+  readonly cashuRedeemHandler?: Handler<A>
 
-  /** Aggregate usage statistics. Resets on restart. */
+  /** Usage totals can persist across restarts with persistStats. */
   readonly stats: StatsCollector
 
   private readonly storage: StorageBackend
@@ -86,9 +91,13 @@ export class Booth {
   private readonly rootKey: string
   private readonly redeemCashu?: (token: string, paymentHash: string) => Promise<number>
   private readonly pruneTimer?: ReturnType<typeof setInterval>
+  private readonly reportCashu: (event: { paymentHash: string; credited: number }) => void
+  private readonly stopSessionSweep?: () => void
   private closed = false
 
-  constructor(config: BoothOptions & EventHandler) {
+  constructor(config: BoothOptions<A> & EventHandler) {
+    if (config.ietfSession && !config.ietfPayment) throw new Error('ietfSession requires ietfPayment')
+    if (config.ietfSession && !config.backend?.sendPayment) throw new Error('ietfSession requires backend.sendPayment()')
     if (!config.backend && !config.redeemCashu && !config.x402 && !config.xcashu && !config.lnurlcash) {
       throw new Error('At least one payment method required: provide a Lightning backend, redeemCashu callback, x402 config, xcashu config, or lnurlcash config')
     }
@@ -120,7 +129,8 @@ export class Booth {
       throw new Error('Provide either storage or dbPath, not both')
     }
     this.storage = config.storage ?? sqliteStorage({ path: config.dbPath ?? './toll-booth.db' })
-    this.stats = new StatsCollector()
+    if (config.persistStats && !this.storage.usageStore) throw new Error('persistStats requires storage with a usageStore')
+    this.stats = new StatsCollector(config.persistStats ? this.storage.usageStore : undefined)
 
     const defaultAmount = config.defaultInvoiceAmount ?? 1000
 
@@ -129,6 +139,15 @@ export class Booth {
     const userOnRequest = config.onRequest
     const userOnChallenge = config.onChallenge
     const stats = this.stats
+
+    const onPayment = (event: PaymentEvent) => {
+      observe(e => stats.recordPayment(e), event)
+      observe(userOnPayment, event)
+    }
+    this.reportCashu = ({ paymentHash, credited }) => onPayment({
+      timestamp: new Date().toISOString(), paymentHash, amount: credited,
+      amountSats: credited, currency: 'sat', rail: 'cashu',
+    })
 
     const normalisedPricing = normalisePricingTable(config.pricing)
 
@@ -151,6 +170,7 @@ export class Booth {
       rails.push(createLnurlcashRail(config.lnurlcash, this.storage))
     }
 
+    let sessionRail: ReturnType<typeof createIETFSessionRail> | undefined
     if (config.ietfPayment) {
       if (!config.backend) {
         throw new Error('IETF Payment rail requires a Lightning backend for invoice creation')
@@ -160,15 +180,25 @@ export class Booth {
       const hmacSecret = config.ietfPayment.hmacSecret ?? createHash('sha256')
         .update(`toll-booth-ietf-hmac-v1${this.rootKey}`)
         .digest('hex')
-      rails.push(createIETFPaymentRail({
+      const shared = {
         hmacSecret,
         realm: config.ietfPayment.realm,
         backend: config.backend,
         storage: this.storage,
-        challengeExpirySecs: config.ietfPayment.challengeExpirySecs,
         description: config.ietfPayment.description,
         serviceName: config.serviceName,
-      }))
+      }
+      rails.push(createIETFPaymentRail({ ...shared, challengeExpirySecs: config.ietfPayment.challengeExpirySecs }))
+      if (config.ietfSession) {
+        sessionRail = createIETFSessionRail({
+          ...shared, session: config.ietfSession,
+          onSessionEvent(event) {
+            if (event.refundStatus === 'settled') observe(amount => stats.recordRefund('ietf-session', amount), event.amountSats ?? 0)
+            observe(config.onSessionEvent, event)
+          },
+        })
+        rails.push(sessionRail)
+      }
     }
 
     this.engine = createTollBooth({
@@ -188,12 +218,10 @@ export class Booth {
       blockedCountries: config.blockedCountries,
       countryHeader: config.countryHeader,
       rails,
-      onPayment: (event) => {
-        stats.recordPayment(event)
-        return userOnPayment?.(event)
-      },
+      onPayment,
+      onAdjustment: ({ rail, currency, endpoint, delta }) => stats.recordAdjustment(rail, currency, endpoint, delta),
       onRequest: (event) => {
-        stats.recordRequest(event)
+        observe(e => stats.recordRequest(e), event)
         return userOnRequest?.(event)
       },
       onChallenge: (event) => {
@@ -232,40 +260,27 @@ export class Booth {
     }
 
     const cashuRedeemDeps = config.redeemCashu
-      ? { redeem: config.redeemCashu, storage: this.storage }
+      ? { redeem: config.redeemCashu, storage: this.storage, onSettled: this.reportCashu }
       : undefined
 
-    switch (config.adapter) {
-      case 'express':
-        this.middleware = createExpressMiddleware(adapterConfig)
-        this.invoiceStatusHandler = createExpressInvoiceStatusHandler(invoiceStatusDeps)
-        this.createInvoiceHandler = createExpressCreateInvoiceHandler({
-          deps: createInvoiceDeps,
-          trustProxy: config.trustProxy,
-          trustedProxies: config.trustedProxies,
-          getClientIp: config.getClientIp,
-        })
-        if (cashuRedeemDeps) {
-          this.redeemCashu = config.redeemCashu
-          this.cashuRedeemHandler = createExpressCashuHandler(cashuRedeemDeps)
-        }
-        break
-
-      case 'web-standard':
-        this.middleware = createWebStandardMiddleware(adapterConfig)
-        this.invoiceStatusHandler = createWebStandardInvoiceStatusHandler(invoiceStatusDeps)
-        this.createInvoiceHandler = createWebStandardCreateInvoiceHandler({
-          deps: createInvoiceDeps,
-          trustProxy: config.trustProxy,
-          trustedProxies: config.trustedProxies,
-          getClientIp: config.getClientIp,
-        })
-        if (cashuRedeemDeps) {
-          this.redeemCashu = config.redeemCashu
-          this.cashuRedeemHandler = createWebStandardCashuHandler(cashuRedeemDeps)
-        }
-        break
+    // Keep handler inference tied to the adapter chosen at construction.
+    const factories = config.adapter === 'express'
+      ? { middleware: createExpressMiddleware, status: createExpressInvoiceStatusHandler,
+          invoice: createExpressCreateInvoiceHandler, cashu: createExpressCashuHandler }
+      : { middleware: createWebStandardMiddleware, status: createWebStandardInvoiceStatusHandler,
+          invoice: createWebStandardCreateInvoiceHandler, cashu: createWebStandardCashuHandler }
+    this.middleware = factories.middleware(adapterConfig) as Handler<A>
+    this.invoiceStatusHandler = factories.status(invoiceStatusDeps) as Handler<A>
+    this.createInvoiceHandler = factories.invoice({
+      deps: createInvoiceDeps, trustProxy: config.trustProxy,
+      trustedProxies: config.trustedProxies, getClientIp: config.getClientIp,
+    }) as Handler<A>
+    if (cashuRedeemDeps) {
+      this.redeemCashu = config.redeemCashu
+      this.cashuRedeemHandler = factories.cashu(cashuRedeemDeps) as Handler<A>
     }
+
+    this.stopSessionSweep = sessionRail?.startSweep()
 
     // Invoice expiry pruning
     const maxAge = config.invoiceMaxAgeMs ?? 86_400_000 // 24 hours
@@ -335,6 +350,7 @@ export class Booth {
           continue
         }
         if (this.storage.settleWithCredit(leasedClaim.paymentHash, credited, randomBytes(32).toString('hex'))) {
+          this.reportCashu({ paymentHash: leasedClaim.paymentHash, credited })
           recovered++
         }
       } catch {
@@ -348,7 +364,9 @@ export class Booth {
   }
 
   close(): void {
+    if (this.closed) return
     this.closed = true
+    this.stopSessionSweep?.()
     if (this.pruneTimer) clearInterval(this.pruneTimer)
     this.storage.close()
   }

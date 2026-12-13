@@ -37,6 +37,10 @@ export function nwcBackend(config: NwcConfig): LightningBackend {
   }
 
   return {
+    async healthCheck() {
+      await getClient().getInfo()
+      return true
+    },
     async createInvoice(amountSats: number, memo?: string): Promise<Invoice> {
       if (
         !Number.isSafeInteger(amountSats) ||

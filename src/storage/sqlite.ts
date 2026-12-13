@@ -53,6 +53,27 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     )
   `)
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS usage_totals (
+      rail TEXT NOT NULL, currency TEXT NOT NULL,
+      payments INTEGER NOT NULL, credited INTEGER NOT NULL,
+      requests INTEGER NOT NULL, consumed INTEGER NOT NULL, refunded INTEGER NOT NULL,
+      PRIMARY KEY (rail, currency)
+    )
+  `)
+  db.exec('CREATE TABLE IF NOT EXISTS invoice_routes (payment_hash TEXT PRIMARY KEY, owner TEXT NOT NULL)')
+  const setOwner = db.prepare('INSERT INTO invoice_routes (payment_hash, owner) VALUES (?, ?)')
+  const getOwner = db.prepare('SELECT owner FROM invoice_routes WHERE payment_hash = ?')
+  const addUsage = db.prepare(`
+    INSERT INTO usage_totals (rail, currency, payments, credited, requests, consumed, refunded)
+    VALUES (@rail, @currency, @payments, @credited, @requests, @consumed, @refunded)
+    ON CONFLICT(rail, currency) DO UPDATE SET
+      payments = payments + excluded.payments, credited = credited + excluded.credited,
+      requests = requests + excluded.requests, consumed = consumed + excluded.consumed,
+      refunded = refunded + excluded.refunded
+  `)
+  const readUsage = db.prepare('SELECT rail, currency, payments, credited, requests, consumed, refunded FROM usage_totals ORDER BY rail, currency')
+
   // Migration: add lease_expires_at column if upgrading from older schema
   try {
     db.exec('ALTER TABLE claims ADD COLUMN lease_expires_at TEXT')
@@ -440,6 +461,16 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   })
 
   return {
+    invoiceRoutes: {
+      get(hash) { return (getOwner.get(hash) as { owner: string } | undefined)?.owner },
+      set(hash, name) { setOwner.run(hash, name) },
+    },
+
+    usageStore: {
+      add(delta) { addUsage.run(delta) },
+      totals() { return readUsage.all() as import('../stats.js').UsageTotal[] },
+    },
+
     credit(paymentHash: string, amount: number, currency: Currency = 'sat'): void {
       if (amount <= 0) throw new RangeError('credit amount must be positive')
       if (currency === 'usd') {
