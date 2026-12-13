@@ -60,6 +60,7 @@ export interface LightningBackend {
   sendPayment?(bolt11: string): Promise<{ preimage: string }>
 }
 
+import type { PricingOptions } from './core/types.js'
 import type { Proof } from '@cashu/cashu-ts'
 import type { Currency, PricingEntry } from './core/payment-rail.js'
 import type { X402RailConfig } from './core/x402-types.js'
@@ -197,7 +198,7 @@ export interface SessionConfig {
 /**
  * Configuration for a toll-booth instance.
  */
-export interface BoothConfig {
+export interface BoothConfig extends PricingOptions {
   /** Persist aggregate paid usage by rail and currency in the configured storage. */
   persistStats?: boolean
 

@@ -30,6 +30,15 @@ describe('xcashu-rail', () => {
   })
 
   describe('canChallenge', () => {
+    it('advertises only the configured unit and quotes its amount', async () => {
+      const rail = createXCashuRail({ ...config, unit: 'usd' })
+      expect(rail.canChallenge!({ sats: 10 })).toBe(false)
+      expect(rail.canChallenge!({ usd: 100 })).toBe(true)
+      expect(await rail.challenge('/api', { sats: 2, usd: 100 })).toMatchObject({
+        body: { xcashu: { amount: 100, unit: 'usd' } },
+      })
+    })
+
     it('returns true when price has sats', () => {
       const rail = createXCashuRail(config)
       expect(rail.canChallenge!({ sats: 10 })).toBe(true)
@@ -181,6 +190,14 @@ describe('xcashu-rail verify (mocked)', () => {
     expect(args[1]).toBe(10) // amount
     expect(args[2]).toMatch(/^[0-9a-f]{64}$/) // settlementSecret
     expect(args[3]).toBe('sat') // currency
+  })
+
+  it('leaves proofs untouched for a route priced in another unit', async () => {
+    const { createXCashuRail } = await import('./xcashu-rail.js')
+    const rail = createXCashuRail(config)
+    const result = await rail.verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }), { usd: 10 })
+    expect(result.authenticated).toBe(false)
+    expect(mockGetTokenMetadata).not.toHaveBeenCalled()
   })
 
   it('rejects wrong mint in decoded token', async () => {

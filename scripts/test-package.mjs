@@ -10,6 +10,7 @@ try {
   for (const file of ['verify.mjs', 'runtime.mjs', 'worker.json']) {
     copyFileSync('scripts/consumer/' + file, join(dir, file === 'worker.json' ? 'wrangler.json' : file))
   }
+  copyFileSync('docs/pricing-and-receipts.md', join(dir, 'pricing-and-receipts.md'))
   const opts = { cwd: dir, stdio: 'inherit' }
   execFileSync('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + file,
     'express@5', 'hono@4', '@types/express@5', '@types/node@24', 'esbuild@0.28.1', 'workerd@1.20261210.1'], opts)

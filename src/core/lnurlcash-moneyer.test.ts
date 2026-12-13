@@ -1,5 +1,5 @@
 // The lnurlcash rail and the melt helper against real mints, not mocks:
-// moneyer 0.17 (LUD-25 as revised for unified taproot notes) and moneyer
+// current moneyer (LUD-25 as revised for unified taproot notes) and moneyer
 // 0.3.1, which predates it, as an older mint still in service does. The
 // older one looks notes up only by `?k1=`, reads only `h` on its callback
 // and certifies with `sig` = hex over the note's h. Nothing is mocked but
@@ -14,6 +14,8 @@ import {
 import { buildNoteUrl, fetchPayRequest, hashK1, noteCertificateKind, requestInvoice } from '@lnurlcash/kit'
 import { decodeBolt11 } from 'farrier-kit/bolt11'
 import { randomBytes } from 'node:crypto'
+import { createTollBooth } from './toll-booth.js'
+import { cataloguePath, receiptPath } from './discovery.js'
 import { createLnurlcashRail } from './lnurlcash-rail.js'
 import { meltNoteToLightning } from './melt-note-to-lightning.js'
 import { lookupNote } from './lnurlcash-compat.js'
@@ -106,6 +108,41 @@ const isLive = async (url: string): Promise<boolean> => {
 }
 
 describe.each(['current', 'legacy'] as const)('lnurlcash against a real %s mint', (generation) => {
+  it('quotes, rotates once and reconciles a metered LNURLcash request without exposing either note', async () => {
+    const m = await startMint(generation)
+    const bought = await buyNote(m, 21_000)
+    const storage = memoryStorage()
+    const received: ReceivedNote[] = []
+    const rail = createLnurlcashRail({ mints: [m.host], onNoteReceived: n => { received.push(n) } }, storage)
+    const engine = createTollBooth({
+      storage, rootKey: randomBytes(32).toString('hex'), upstream: 'https://fixture.invalid',
+      discovery: true, receipts: true, strictPricing: true, rails: [rail],
+      pricing: { '/infer': { default: 2, large: 7 } }, resolvePrice: ({ price }) => price.sats! * 2,
+      measureCost: ({ headers }) => Number(headers.get('x-tokens')),
+    })
+    const req = { method: 'GET', path: '/infer', tier: 'large', headers: {}, ip: '127.0.0.1' }
+    const catalogue = await engine.handle({ ...req, path: cataloguePath })
+    expect(catalogue).toMatchObject({ body: { methods: [{ type: 'lnurlcash', mints: [m.host] }] } })
+    expect(await engine.handle(req)).toMatchObject({ body: { lnurlcash: { amount: '14' } } })
+    const paid = { ...req, headers: { 'x-lnurlcash': bought.url } }
+    const result = await engine.handle(paid)
+    if (result.action !== 'proxy') throw new Error('Expected paid request')
+    expect(result.creditBalance).toBe(7)
+    const lookup = { ...req, path: receiptPath, headers: { authorization: 'Receipt ' + result.headers['X-Receipt-Token'] } }
+    expect(await engine.handle(lookup)).toMatchObject({ body: { status: 'pending', balance: 7, rail: 'lnurlcash' } })
+    engine.complete(result, { headers: new Headers({ 'x-tokens': '9' }), status: 200, elapsedMs: 1 })
+    const read = await engine.handle(lookup)
+    expect(read).toMatchObject({ body: { status: 'final', charged: 9, balance: 12, currency: 'sat' } })
+    expect(result.headers['X-Credit-Balance']).toBe('12')
+    expect(engine.pendingPayments()).toEqual([])
+    expect(engine.resolvePayment(result.receiptId!, 0)).toBeUndefined()
+    expect(await engine.handle(paid)).toMatchObject({ status: 402 })
+    expect(received).toHaveLength(1)
+    expect(await isLive(received[0].url)).toBe(true)
+    const json = JSON.stringify([catalogue, read, result.headers, storage.receipts!.get(result.receiptId!)])
+    for (const note of [bought, received[0]]) expect(json).not.toContain(note.k1)
+  })
+
   for (const requireSignature of [false, true]) {
     it(`settles a freshly bought note and melts the replacement (requireSignature: ${requireSignature})`, async () => {
       const m = await startMint(generation)

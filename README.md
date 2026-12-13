@@ -634,6 +634,12 @@ Use these for logging, analytics, webhook dispatch, or feeding a metrics pipelin
 
 ---
 
+## Discovery, pricing and receipts
+
+Enable `discovery: true` to serve a public price catalogue at `GET /.well-known/toll-booth`. It lists route tiers, currencies, payment methods, accepted LNURLcash mint hosts and volume discounts without issuing invoices. Use `pricingFromOpenApi()` to import `x-toll-price` extensions or `withPaymentMetadata()` to annotate existing paths.
+
+Enable `receipts: true` for private balance lookups and a journal of interrupted requests. The [pricing and receipts guide](docs/pricing-and-receipts.md) shows how to quote by model, meter usage, retrieve a receipt without replaying a bearer note and resolve a pending debit after a restart.
+
 ## Selective route gating
 
 toll-booth only gates routes that appear in the `pricing` map. Unpriced routes pass through free by default.

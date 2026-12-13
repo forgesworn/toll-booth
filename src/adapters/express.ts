@@ -1,5 +1,6 @@
 // src/adapters/express.ts
 import type { Request, Response, NextFunction, RequestHandler } from 'express'
+import { completeResponse } from './complete-response.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
 import type { CreateInvoiceDeps } from '../core/create-invoice.js'
 import type { InvoiceStatusDeps } from '../core/invoice-status.js'
@@ -201,39 +202,24 @@ export function createExpressMiddleware(
           }
         }
 
+        // Keep the pending receipt available even if the upstream connection fails.
+        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) res.setHeader(key, value)
+        const start = Date.now()
         const upstream_res = await fetch(upstreamUrl, init as RequestInit)
+        const buf = Buffer.from(await upstream_res.arrayBuffer())
+        completeResponse(engine, result, upstream_res, start, buf.byteLength)
         const responseHeaders = stripProxyResponseHeaders(upstream_res.headers)
         responseHeaders.forEach((value, key) => {
           res.setHeader(key, value)
         })
         // Set the client-facing engine headers (balance, receipts); caveat
         // and tier headers went to the upstream only.
-        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
-          res.setHeader(key, value)
-        }
         for (const [key, value] of Object.entries(extraHeaders)) {
           res.setHeader(key, value)
         }
-        const buf = Buffer.from(await upstream_res.arrayBuffer())
-
-        // Reconcile estimated cost against actual cost reported by the upstream.
-        // Only applies to L402-authenticated requests (result has paymentHash).
-        if (result.action === 'proxy' && result.paymentHash) {
-          const tollCostHeader = upstream_res.headers.get('x-toll-cost')
-          if (tollCostHeader !== null && /^\d+$/.test(tollCostHeader)) {
-            const actualCost = parseInt(tollCostHeader, 10)
-            const maxAllowed = (result.estimatedCost ?? actualCost) * 10
-            if (Number.isSafeInteger(actualCost) && actualCost >= 0 && actualCost <= maxAllowed) {
-              const reconciled = engine.reconcile(result.paymentHash, actualCost, result.reconcileId)
-              if (reconciled.adjusted) {
-                res.setHeader('X-Credit-Balance', String(reconciled.newBalance))
-              }
-            } else {
-              console.warn('[toll-booth] Invalid X-Toll-Cost value:', tollCostHeader?.slice(0, 32))
-            }
-          }
+        for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
+          res.setHeader(key, value)
         }
-
         res.status(upstream_res.status).send(buf)
         return
       }

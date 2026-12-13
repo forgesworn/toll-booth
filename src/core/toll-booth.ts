@@ -1,4 +1,6 @@
 // src/core/toll-booth.ts
+import { createJournal, receiptHeaders, type PaymentOperations } from './receipts.js'
+import type { ResponseMetrics } from './types.js'
 import { observe } from './observe.js'
 import { randomBytes } from 'node:crypto'
 import { FreeTier, CreditFreeTier, type IFreeTier } from '../free-tier.js'
@@ -9,10 +11,18 @@ import { canonicalisePath } from './request-path.js'
 import type { Currency, PriceInfo, PricingEntry, TieredPricing } from './payment-rail.js'
 import { deriveIpHashKey, hashIp } from './types.js'
 import { assertValidRootKey } from '../macaroon.js'
-import { isTollHeader } from '../adapters/proxy-headers.js'
+import { cataloguePath, receiptPath, priceCatalogue, validPrice } from './discovery.js'
+import { isTollHeader, stripProxyRequestHeaders } from '../adapters/proxy-headers.js'
 import type { TollBoothRequest, TollBoothResult, TollBoothCoreConfig, ReconcileResult } from './types.js'
 
-export interface TollBoothEngine {
+type ProxyResult = Extract<TollBoothResult, { action: 'proxy' }>
+
+interface Completion {
+  /** Finalise a successful upstream response before sending result.headers to the payer. */
+  complete(result: ProxyResult, metrics: ResponseMetrics): void
+}
+
+export interface TollBoothEngine extends Partial<Completion> {
   handle(req: TollBoothRequest): Promise<TollBoothResult>
   /**
    * Settle a proxied credit-mode request against the cost the upstream
@@ -56,7 +66,14 @@ function pricingKey(route: string): string {
   return normalisePath(canonicalisePath(route) ?? route).toLowerCase()
 }
 
-export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
+export function upstreamCost(headers: Headers, estimate?: number): number | undefined {
+  const raw = headers.get('x-toll-cost')
+  if (raw === null || !/^\d+$/.test(raw)) return
+  const cost = Number(raw)
+  if (Number.isSafeInteger(cost) && (estimate === undefined || cost <= estimate * 10)) return cost
+}
+
+export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & PaymentOperations & Completion {
   assertValidRootKey(config.rootKey)
 
   // Validate tiered pricing entries: each must have a 'default' key
@@ -80,6 +97,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       : new CreditFreeTier(ft.creditsPerDay)
   }
   const storage = config.storage
+  const journal = config.receipts ? createJournal(config) : undefined
 
   // Booth always provides explicit rails. This fallback exists for direct
   // createTollBooth() users who don't pass rails (backward compat).
@@ -100,6 +118,9 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
   const pricingKeySources = new Map<string, string>()
   for (const [route, entry] of Object.entries(config.pricing ?? {})) {
     const key = pricingKey(route)
+    if ((config.discovery && key === cataloguePath) || (config.receipts && key === receiptPath)) {
+      throw new Error('Route reserved for payment metadata: ' + route)
+    }
     const existing = pricingKeySources.get(key)
     if (existing !== undefined) {
       throw new Error(`Pricing routes "${existing}" and "${route}" collide after path normalisation — configure only one.`)
@@ -192,6 +213,16 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         }
       }
 
+      if (((config.discovery && priceKey === cataloguePath) || (journal && priceKey === receiptPath)) &&
+          req.method !== 'GET' && req.method !== 'HEAD') {
+        return { action: 'challenge', status: 400, headers: {}, body: { error: 'Read-only endpoint' } }
+      }
+      if (config.discovery && priceKey === cataloguePath) {
+        return { action: 'respond', status: 200, headers: {}, body: priceCatalogue(config, rails) }
+      }
+      if (journal && priceKey === receiptPath) {
+        return journal.lookup(req.headers.authorization ?? req.headers.Authorization ?? '')
+      }
       const pricedEntry = pricingByPath[priceKey]
 
       // Inner helper: issue a multi-rail 402 challenge for this route
@@ -199,7 +230,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         // Rate-limit pre-check: avoid calling backend.createInvoice for IPs
         // already over the cap. Otherwise the LSP/Phoenixd mints an invoice
         // we immediately throw away.
-        if (config.invoiceRateLimit?.maxPendingPerIp) {
+        if (req.method !== 'HEAD' && config.invoiceRateLimit?.maxPendingPerIp) {
           const pending = storage.pendingInvoiceCount(hashIp(req.ip, ipHashKey))
           if (pending >= config.invoiceRateLimit.maxPendingPerIp) {
             return {
@@ -246,9 +277,13 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
 
         challengeBody.message = 'Payment required.'
 
+        if (config.resolvePrice) challengeBody.price = normalisedPrice
+
         // Include normalised tiers map for tiered routes
         if (pricedEntry !== undefined && isTieredPricing(pricedEntry)) {
-          challengeBody.tiers = normaliseTiersMap(pricedEntry)
+          const tiers = normaliseTiersMap(pricedEntry)
+          if (config.resolvePrice && resolvedTier) tiers[resolvedTier] = normalisedPrice
+          challengeBody.tiers = tiers
         }
 
         // Include credit purchase tiers so clients can offer volume discounts
@@ -328,12 +363,10 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
         const tierKey = req.tier ?? 'default'
 
         // Validate tier name format
-        if (tierKey !== 'default' && !TIER_NAME_RE.test(tierKey)) {
-          return issueChallenge()
-        }
-
-        // Look up the requested tier
-        if (!Object.hasOwn(pricedEntry, tierKey)) {
+        if (!TIER_NAME_RE.test(tierKey) || !Object.hasOwn(pricedEntry, tierKey)) {
+          if (config.resolvePrice) {
+            return { action: 'challenge', status: 400, headers: {}, body: { error: 'Unknown pricing tier' } }
+          }
           return issueChallenge()
         }
 
@@ -344,6 +377,27 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       } else {
         priceInfo = { sats: defaultAmount }
       }
+
+      if (config.resolvePrice) {
+        try {
+          const headers = new Headers()
+          for (const [key, value] of Object.entries(req.headers)) {
+            if (value !== undefined) headers.set(key, value)
+          }
+          const safe = stripProxyRequestHeaders(headers)
+          safe.delete('cookie')
+          const quote = await config.resolvePrice({
+            path, method: req.method, tier: resolvedTier, price: { ...priceInfo }, headers: safe,
+          })
+          if (!validPrice(quote)) throw new Error('Invalid price')
+          priceInfo = normalisePricing(quote)
+        } catch {
+          return { action: 'challenge', status: 400, headers: {}, body: { error: 'Unable to quote request' } }
+        }
+      }
+
+      // With discovery enabled a probe is always read-only, even with an allowance or credentials.
+      if (config.discovery && req.method === 'HEAD') return issueChallenge(priceInfo)
 
       // Try each rail
       for (const rail of rails) {
@@ -385,31 +439,26 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
               if (storage.isSettled(result.paymentId)) {
                 break  // fall through to challenge
               }
-              if (!storage.settle(result.paymentId)) {
-                break  // lost race; another request settled first
-              }
             }
 
-            // Engine handles debit for credit mode
-            if (result.mode === 'credit' && result.paymentId && cost > 0) {
-              const debit = storage.debit(result.paymentId, cost, result.currency)
-              if (!debit.success) {
-                // Insufficient balance — fall through to challenge
-                break
-              }
-            }
-
-            // Session mode: deduct from session balance (not credits table)
             let sessionBalance: number | undefined
-            if (result.mode === 'session' && result.paymentId && cost > 0) {
+            const debit = (): boolean => {
+              if (result.mode === 'per-request') return storage.settle(result.paymentId)
+              if (cost <= 0) return true
+              if (result.mode === 'credit') return storage.debit(result.paymentId, cost, result.currency).success
               try {
-                const { newBalance } = storage.deductSession(result.paymentId, cost)
-                sessionBalance = newBalance
+                sessionBalance = storage.deductSession(result.paymentId, cost).newBalance
+                return true
               } catch {
-                // Insufficient session balance — fall through to challenge
-                break
+                return false
               }
             }
+
+            const receipt = journal?.begin({
+              paymentHash: result.paymentId, endpoint: pricingKeySources.get(priceKey) ?? '*',
+              mode: result.mode, rail: rail.type, currency: result.currency, estimate: cost,
+            }, debit)
+            if (journal ? receipt === undefined : !debit()) break
 
             const remaining = result.mode === 'session'
               ? (sessionBalance ?? result.creditBalance)
@@ -441,7 +490,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
             // credits table, so adjusting credits for them would mint a
             // balance nobody paid for.
             const reconcileId = result.mode === 'credit'
-              ? recordEstimate(result.paymentId, cost, result.currency, rail.type, path)
+              ? (receipt?.id ?? recordEstimate(result.paymentId, cost, result.currency, rail.type, path))
               : undefined
 
             // Build response headers
@@ -488,6 +537,8 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
               headers['Cache-Control'] = 'private, no-store'
             }
 
+            if (receipt) Object.assign(headers, receipt.headers)
+
             observe(config.onRequest, {
               timestamp: new Date().toISOString(),
               endpoint: path,
@@ -510,6 +561,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
               creditBalance: remaining,
               tier: resolvedTier,
               ...(reconcileId !== undefined && { reconcileId }),
+              ...(receipt && { receiptId: receipt.id }),
             }
           }
 
@@ -550,7 +602,53 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine {
       return issueChallenge(priceInfo)
     },
 
+    pendingPayments: () => journal?.pendingPayments() ?? [],
+    resolvePayment: (id, actualCost) => journal?.resolve(id, actualCost)?.receipt,
+
+    complete(result, metrics) {
+      if (!result.paymentHash || result.estimatedCost === undefined) return
+      const id = result.receiptId
+      const stored = id && journal ? journal.get(id) : undefined
+      const estimate = result.estimatedCost
+      const entry = stored ?? (result.reconcileId ? estimatedCosts.get(result.reconcileId) : undefined)
+      let actual: number | undefined
+      if (config.measureCost && entry && result.reconcileId && stored?.status !== 'final') {
+        try {
+          actual = config.measureCost({
+            ...metrics, estimate, path: entry.endpoint, tier: result.tier, currency: entry.currency,
+          })
+        } catch {
+          // Keep the original debit. A failed meter must not trigger a retry of paid work.
+          console.warn('[toll-booth] Upstream cost measurement failed')
+          return
+        }
+      } else if (!stored || stored.mode === 'credit') {
+        actual = upstreamCost(metrics.headers, estimate)
+      }
+      if (stored && id && journal) {
+        const final = stored.status === 'final' ? journal.read(id)
+          : journal.resolve(id, actual ?? estimate)?.receipt ?? journal.read(id)
+        if (final) {
+          Object.assign(result.headers, receiptHeaders(final))
+          if (final.balance !== undefined) result.headers['X-Credit-Balance'] = String(final.balance)
+        }
+      } else if (actual !== undefined) {
+        const adjustment = this.reconcile(result.paymentHash, actual, result.reconcileId)
+        if (adjustment.adjusted) result.headers['X-Credit-Balance'] = String(adjustment.newBalance)
+      }
+    },
+
     reconcile(paymentHash: string, actualCost: number, reconcileId?: string): ReconcileResult {
+      if (journal) {
+        const matches = reconcileId === undefined
+          ? journal.pendingPayments().filter(r => r.paymentHash === paymentHash && r.mode === 'credit')
+          : [journal.get(reconcileId)]
+        const entry = matches.length === 1 ? matches[0] : undefined
+        const adjustment = entry?.paymentHash === paymentHash && entry.mode === 'credit'
+          ? journal.resolve(entry.id, actualCost) : undefined
+        const delta = adjustment?.delta ?? 0
+        return { adjusted: delta !== 0, newBalance: storage.balance(paymentHash, entry?.currency), delta }
+      }
       const key = findEstimate(paymentHash, reconcileId)
       const entry = key === undefined ? undefined : estimatedCosts.get(key)
       if (key === undefined || entry === undefined) {

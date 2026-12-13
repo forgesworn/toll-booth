@@ -28,7 +28,7 @@ export function isTollHeader(name: string): boolean {
 }
 
 // Bearer notes, signed payments and session tokens belong only to the payment boundary.
-export const paymentHeaders = ['x-lnurlcash', 'x-cashu', 'x-payment', 'payment-signature', 'x-session-token']
+export const paymentHeaders = ['x-lnurlcash', 'x-cashu', 'x-payment', 'payment-signature', 'x-session-token', 'x-receipt-token', 'x-payment-receipt']
 
 export function stripProxyRequestHeaders(source: HeaderSource): Headers {
   const headers = new Headers(source)
@@ -73,6 +73,7 @@ export function clientResponseHeaders(engineHeaders: Record<string, string>): Re
 
 export function stripProxyResponseHeaders(source: HeaderSource): Headers {
   const headers = new Headers(source)
+  for (const name of ['x-toll-cost', 'x-receipt-token', 'x-payment-receipt']) headers.delete(name)
   const disallowed = collectDisallowedHeaders(headers)
 
   for (const name of disallowed) {

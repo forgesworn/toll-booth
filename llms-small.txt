@@ -23,9 +23,9 @@ const booth = new Booth({
   upstream: 'http://localhost:8080',
 })
 
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler as any)
-app.post('/create-invoice', booth.createInvoiceHandler as any)
-app.use('/', booth.middleware as any)
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use('/', booth.middleware)
 app.listen(3000)
 ```
 

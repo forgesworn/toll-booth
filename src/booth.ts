@@ -4,7 +4,6 @@ import type { BoothConfig, EventHandler, PaymentEvent } from './types.js'
 import { normalisePricingTable } from './core/payment-rail.js'
 import type { PaymentRail } from './core/payment-rail.js'
 import type { StorageBackend } from './storage/interface.js'
-import type { TollBoothEngine } from './core/toll-booth.js'
 import type { CreateInvoiceDeps } from './core/create-invoice.js'
 import type { InvoiceStatusDeps } from './core/invoice-status.js'
 import { createTollBooth } from './core/toll-booth.js'
@@ -87,7 +86,7 @@ export class Booth<A extends AdapterType = AdapterType> {
   readonly stats: StatsCollector
 
   private readonly storage: StorageBackend
-  private readonly engine: TollBoothEngine
+  private readonly engine: ReturnType<typeof createTollBooth>
   private readonly rootKey: string
   private readonly redeemCashu?: (token: string, paymentHash: string) => Promise<number>
   private readonly pruneTimer?: ReturnType<typeof setInterval>
@@ -211,6 +210,10 @@ export class Booth<A extends AdapterType = AdapterType> {
       rootKey: this.rootKey,
       freeTier: config.freeTier,
       strictPricing: config.strictPricing,
+      discovery: config.discovery,
+      receipts: config.receipts,
+      resolvePrice: config.resolvePrice,
+      measureCost: config.measureCost,
       creditTiers: config.creditTiers,
       invoiceRateLimit: config.invoiceRateLimit,
       serviceName: config.serviceName,
@@ -301,6 +304,12 @@ export class Booth<A extends AdapterType = AdapterType> {
       })
     }
   }
+
+  /** Review unfinished upstream requests. No payment is retried. */
+  pendingPayments() { return this.engine.pendingPayments() }
+
+  /** Resolve a pending debit once, using the confirmed cost in its original unit. */
+  resolvePayment(id: string, actualCost: number) { return this.engine.resolvePayment(id, actualCost) }
 
   /** Reset free-tier counters for all IPs. */
   resetFreeTier(): void {

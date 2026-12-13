@@ -34,6 +34,7 @@ export interface Session {
 }
 
 export interface StorageBackend {
+  receipts?: import('../core/receipts.js').ReceiptStore
   invoiceRoutes?: import('../backends/failover.js').InvoiceRoutes
   /** Optional per-rail totals. Used only when the operator enables persistent stats. */
   usageStore?: import('../stats.js').UsageStore
