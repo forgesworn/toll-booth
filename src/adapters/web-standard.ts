@@ -1,4 +1,5 @@
 // src/adapters/web-standard.ts
+import { completeResponse } from './complete-response.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
 import type { CreateInvoiceDeps } from '../core/create-invoice.js'
 import type { CreateInvoiceRequest, CashuRedeemRequest } from '../core/types.js'
@@ -195,7 +196,9 @@ export function createWebStandardMiddleware(
 
     if (result.action === 'pass' || result.action === 'proxy') {
       try {
+        const start = Date.now()
         const res = await proxyUpstream(upstreamBase, canonicalPath, req, result.headers, upstreamTimeout)
+        completeResponse(engine, result, res, start)
         const responseHeaders = stripProxyResponseHeaders(res.headers)
         for (const [key, value] of Object.entries(clientResponseHeaders(result.headers))) {
           responseHeaders.set(key, value)
@@ -203,33 +206,18 @@ export function createWebStandardMiddleware(
         for (const [key, value] of Object.entries(extraHeaders)) {
           responseHeaders.set(key, value)
         }
-        // Reconcile estimated cost against actual cost reported by the upstream
-        if (result.action === 'proxy' && result.paymentHash) {
-          const tollCostHeader = res.headers.get('x-toll-cost')
-          if (tollCostHeader !== null && /^\d+$/.test(tollCostHeader)) {
-            const actualCost = parseInt(tollCostHeader, 10)
-            const maxAllowed = (result.estimatedCost ?? actualCost) * 10
-            if (Number.isSafeInteger(actualCost) && actualCost >= 0 && actualCost <= maxAllowed) {
-              const reconciled = engine.reconcile(result.paymentHash, actualCost, result.reconcileId)
-              if (reconciled.adjusted) {
-                responseHeaders.set('X-Credit-Balance', String(reconciled.newBalance))
-              }
-            } else {
-              console.warn('[toll-booth] Invalid X-Toll-Cost value:', tollCostHeader?.slice(0, 32))
-            }
-          }
-        }
         return new Response(res.body, {
           status: res.status,
           statusText: res.statusText,
           headers: responseHeaders,
         })
       } catch (err) {
+        const errorHeaders = new Headers({ ...extraHeaders, ...clientResponseHeaders(result.headers) })
         // Distinguish upstream network errors from timeouts
         if (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
           return Response.json(
             { error: 'Upstream timeout' },
-            { status: 504, headers: new Headers(extraHeaders) },
+            { status: 504, headers: errorHeaders },
           )
         }
         if (!(err instanceof TypeError)) {
@@ -237,7 +225,7 @@ export function createWebStandardMiddleware(
         }
         return Response.json(
           { error: 'Upstream unavailable' },
-          { status: 502, headers: new Headers(extraHeaders) },
+          { status: 502, headers: errorHeaders },
         )
       }
     }

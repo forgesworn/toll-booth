@@ -2,6 +2,7 @@
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { completeResponse } from './complete-response.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
 import type { TollBoothRequest, CreateInvoiceRequest, CashuRedeemRequest } from '../core/types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
@@ -222,14 +223,17 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     // values, so a client cannot forge X-Toll-Caveat-* or X-Credit-Balance.
     const forwarded = new Headers(req.headers)
     for (const name of paymentHeaders) forwarded.delete(name)
-    if (/^(L402|Payment)\s/i.test(forwarded.get('authorization') ?? '')) forwarded.delete('authorization')
+    if (/^(L402|Payment|Receipt)\s/i.test(forwarded.get('authorization') ?? '')) forwarded.delete('authorization')
     const forged: string[] = []
     forwarded.forEach((_value, name) => { if (isTollHeader(name)) forged.push(name) })
     for (const name of forged) forwarded.delete(name)
     applyUpstreamTollHeaders(forwarded, result.headers)
     c.req.raw = new Request(req, { headers: forwarded })
 
+    const start = Date.now()
     await next()
+    completeResponse(engine, result, c.res, start)
+    for (const name of ['X-Toll-Cost', 'X-Receipt-Token', 'X-Payment-Receipt']) c.header(name, undefined)
 
     // Return the client-facing engine headers (balance, free-tier counter,
     // receipts, session token, cache directives) on the downstream

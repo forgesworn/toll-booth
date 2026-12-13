@@ -53,6 +53,8 @@ export type TollBoothResult =
     tier?: string
     /** Identifies this request's cost estimate; pass it to `engine.reconcile`. Set for credit-mode payments only. */
     reconcileId?: string
+    /** Opaque public reference. Receipt access also requires the client's separate token. */
+    receiptId?: string
   }
   | { action: 'challenge'; status: 400 | 401 | 402 | 429; headers: Record<string, string>; body: Record<string, unknown> }
   | { action: 'respond'; status: 200; headers: Record<string, string>; body: Record<string, unknown> }

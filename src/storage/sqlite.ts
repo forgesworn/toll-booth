@@ -1,6 +1,7 @@
 // src/storage/sqlite.ts
 import { timingSafeEqual } from 'node:crypto'
 import Database from 'better-sqlite3'
+import type { ReceiptRecord } from '../core/receipts.js'
 import type { Currency } from '../core/payment-rail.js'
 import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, Session } from './interface.js'
 
@@ -460,7 +461,31 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     return { success: true, remaining: current - amount }
   })
 
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_receipts (
+      id TEXT PRIMARY KEY, paymentHash TEXT NOT NULL, endpoint TEXT NOT NULL,
+      mode TEXT NOT NULL, rail TEXT NOT NULL, currency TEXT NOT NULL,
+      estimate INTEGER NOT NULL, charged INTEGER NOT NULL, createdAt INTEGER NOT NULL,
+      status TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS receipts_by_status ON payment_receipts(status, createdAt);
+  `)
+  const putReceipt = db.prepare(`
+    INSERT INTO payment_receipts (id, paymentHash, endpoint, mode, rail, currency, estimate, charged, createdAt, status)
+    VALUES (@id, @paymentHash, @endpoint, @mode, @rail, @currency, @estimate, @charged, @createdAt, @status)
+    ON CONFLICT(id) DO UPDATE SET charged = excluded.charged, status = excluded.status
+  `)
+  const getReceipt = db.prepare('SELECT * FROM payment_receipts WHERE id = ?')
+  const pending = db.prepare("SELECT * FROM payment_receipts WHERE status = 'pending' ORDER BY createdAt")
+  const pruneReceipts = db.prepare("DELETE FROM payment_receipts WHERE status = 'final' AND createdAt < ?")
+
   return {
+    receipts: {
+      atomic: fn => db.transaction(fn).immediate(),
+      put: record => { putReceipt.run(record) },
+      get: id => getReceipt.get(id) as ReceiptRecord | undefined,
+      pending: () => pending.all() as ReceiptRecord[],
+    },
     invoiceRoutes: {
       get(hash) { return (getOwner.get(hash) as { owner: string } | undefined)?.owner },
       set(hash, name) { setOwner.run(hash, name) },
@@ -610,6 +635,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     pruneStaleRecords: db.transaction((maxAgeMs: number): number => {
       const maxAgeSecs = Math.floor(maxAgeMs / 1000)
       let total = 0
+      total += pruneReceipts.run(Date.now() - maxAgeMs).changes
       total += stmtPruneZeroCredits.run(maxAgeSecs).changes
       // Settlement markers are intentionally never pruned (replay protection).
       total += stmtPruneClaims.run(maxAgeSecs).changes

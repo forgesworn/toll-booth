@@ -10,6 +10,7 @@ export type { TollBoothEngine } from './core/toll-booth.js'
 export type { TollBoothRequest, TollBoothResult, TollBoothCoreConfig, ReconcileResult } from './core/types.js'
 
 export { cataloguePath, receiptPath, priceCatalogue, pricingFromOpenApi, withPaymentMetadata } from './core/discovery.js'
+export type { PaymentOperations, PaymentReceipt, ReceiptRecord, ReceiptStore } from './core/receipts.js'
 export type { PriceCatalogue } from './core/discovery.js'
 export type { PricingOptions, ResponseMetrics } from './core/types.js'
 

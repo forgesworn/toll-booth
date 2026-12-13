@@ -1,5 +1,6 @@
 // src/storage/memory.ts
 import { timingSafeEqual } from 'node:crypto'
+import type { ReceiptRecord } from '../core/receipts.js'
 import type { Currency } from '../core/payment-rail.js'
 import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, Session } from './interface.js'
 
@@ -35,8 +36,18 @@ export function memoryStorage(): StorageBackend {
   const settled = new Map<string, string | undefined>()
   const claims = new Map<string, { token: string; claimedAt: string; leaseExpiresAt: number }>()
   const sessions = new Map<string, Session>()
+  const receipts = new Map<string, ReceiptRecord>()
 
   return {
+    receipts: {
+      atomic: fn => fn(),
+      put: record => { receipts.set(record.id, { ...record }) },
+      get(id) {
+        const record = receipts.get(id)
+        return record && { ...record }
+      },
+      pending: () => [...receipts.values()].filter(r => r.status === 'pending').map(r => ({ ...r })),
+    },
     credit(paymentHash: string, amount: number, currency: Currency = 'sat'): void {
       if (amount <= 0) throw new RangeError('credit amount must be positive')
       const current = getBalance(balances, paymentHash, currency)
@@ -191,6 +202,12 @@ export function memoryStorage(): StorageBackend {
       // (isSettled returns false, settleWithCredit re-credits the balance).
       let pruned = 0
       const now = Date.now()
+      for (const [id, record] of receipts) {
+        if (record.status === 'final' && now - record.createdAt > _maxAgeMs) {
+          receipts.delete(id)
+          pruned++
+        }
+      }
       for (const [hash, claim] of claims) {
         if (!settled.has(hash) && now > claim.leaseExpiresAt + _maxAgeMs) {
           claims.delete(hash)
@@ -322,6 +339,7 @@ export function memoryStorage(): StorageBackend {
       settled.clear()
       claims.clear()
       sessions.clear()
+      receipts.clear()
     },
   }
 }
