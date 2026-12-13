@@ -1,0 +1,42 @@
+<section class="hero">
+  <div class="pitch">
+    <a class="eyebrow" href="https://github.com/forgesworn/toll-booth/releases">v{{version}} <span>·</span> Open source <span>·</span> MIT ↗</a>
+    <h1>Make any<br>API <em>payable.</em></h1>
+    <p>Charge people and AI agents per request. Add HTTP 402 payments to your API with Lightning, Cashu, LNURLcash or x402.</p>
+    <div class="actions"><a class="button" href="docs/quickstart.html">Get started <span>↗</span></a><a class="button outline" href="#demo">Try the demo ↓</a></div>
+    <div class="install"><code>npm install @forgesworn/toll-booth</code><button class="copy" aria-label="Copy install command">Copy</button></div>
+  </div>
+  <div class="scene">{{scene}}<div class="caption"><span>01 / HTTP 402</span><span id="barrier">Gate closed · awaiting payment</span></div></div>
+</section>
+<div class="runtimes"><span>Works with</span><strong>Express</strong><strong>Hono</strong><strong>Deno</strong><strong>Bun</strong><strong>Cloudflare Workers</strong></div>
+<section id="demo" class="block">
+  <div class="intro"><p class="eyebrow">01 / The payment flow</p><h2>Walk through a request.</h2><p>Choose a payment method and unlock a weather forecast. This simulation runs in your browser. No wallet, secrets or real payments.</p></div>
+  <div class="demo-grid">
+    <div>
+      <label for="method">Payment method</label>
+      <select id="method"><option>Lightning</option><option>LNURLcash</option><option>Cashu</option><option>xcashu</option><option>x402</option><option>IETF Payment</option></select>
+      <ol class="steps"><li>Request a forecast</li><li>Read the price and pay</li><li>Retry with proof</li><li>Receive the forecast</li></ol>
+      <div class="actions"><button id="advance" class="button">Send request →</button><button id="reset" class="link">Reset</button></div>
+    </div>
+    <div class="console"><div class="top"><span>HTTP / SIMULATOR</span><span id="state">READY</span></div><pre id="trace" aria-live="polite">GET /forecast
+
+Choose a method, then send the request.</pre><a id="method-guide" href="payments/lightning.html">Read the Lightning guide ↗</a></div>
+  </div>
+</section>
+<section id="methods" class="block">
+  <div class="intro"><p class="eyebrow">02 / Payment methods</p><h2>Meet buyers at their wallet.</h2><a href="guides/payment-methods.html">Compare all payment methods →</a></div>
+  <div class="tiles">{{methods}}</div>
+</section>
+<section id="calculator" class="block split">
+  <div><p class="eyebrow">03 / Pricing</p><h2>Price a request.</h2><p>Estimate gross charges over 30 days at a fixed rate. Use paid requests only. Fees, discounts, refunds and operating costs are excluded.</p><a href="docs/pricing-and-receipts.html">Explore metering and receipts →</a></div>
+  <form class="calc">
+    <label>Unit<select id="unit"><option value="sat">Satoshis</option><option value="usd">US cents</option></select></label>
+    <label>Price per call<input id="price" type="number" min="1" max="1000000" step="1" value="10" required></label>
+    <label>Paid calls per day<input id="calls" type="number" min="0" max="100000000" step="1" value="1000" required></label>
+    <output id="gross" aria-live="polite">300,000 sats</output><small>Estimated gross per 30 days</small>
+  </form>
+</section>
+<section class="block split">
+  <div><p class="eyebrow">04 / Field notes</p><h2>From jokes to tokens.</h2><p>See how two applications chose their prices and handled the work behind the paywall.</p></div>
+  <div class="rows"><a href="guides/inference.html">Satgate · Meter Ollama inference ↗</a><a href="guides/no-accounts.html">Sats for Laughs · Sell one answer ↗</a><a href="docs/agent-integration.html">Guide · Let agents discover prices ↗</a><a href="docs.html">All guides and examples ↗</a></div>
+</section>

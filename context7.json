@@ -1,4 +1,32 @@
 {
   "url": "https://context7.com/forgesworn/toll-booth",
-  "public_key": "pk_vdoXns3QEblb1693KnlDH"
+  "public_key": "pk_vdoXns3QEblb1693KnlDH",
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "toll-booth",
+  "description": "HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.",
+  "folders": [
+    "docs"
+  ],
+  "excludeFolders": [
+    "docs/superpowers",
+    "docs/case-studies",
+    "docs/guides"
+  ],
+  "excludeFiles": [
+    "vision.md",
+    "x-article.md",
+    "nip-402.md",
+    "comparison.md",
+    "migration.md",
+    "deployment.md",
+    "security.md",
+    "architecture.md"
+  ],
+  "rules": [
+    "Use new Booth({ adapter: 'express', backend, pricing, upstream }) and app.use(booth.middleware). For Web Standard use adapter: 'web-standard'. Use createTollBooth from the main package and createHonoTollBooth from @forgesworn/toll-booth/hono.",
+    "Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 or the IETF Payment draft. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.",
+    "For LNURLcash set lnurlcash.mints to accepted hosts. Store rotated notes securely with onNoteReceived. Never replay a spent X-LNURLcash note.",
+    "Enable discovery: true for GET /.well-known/toll-booth and receipts: true for private receipt lookup. Keep X-Receipt-Token secret. Use pricingFromOpenApi for literal x-toll-price paths.",
+    "Use paymentSimulator() and memoryStorage() only in tests. For real credits use durable storage and a persistent random 32-byte root key encoded as hex."
+  ]
 }

@@ -24,6 +24,18 @@ The `Booth` constructor accepts a config object with `adapter` plus all `BoothCo
 | `storage` | `StorageBackend` | SQLite | Custom storage backend. Mutually exclusive with `dbPath`. Use `memoryStorage()` for tests. |
 | `invoiceMaxAgeMs` | `number` | `86400000` (24h) | Maximum age of stored invoices before automatic pruning. Set to `0` to disable. |
 
+### Discovery, pricing and operations
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `discovery` | false | Publish the route catalogue at `GET /.well-known/toll-booth`. |
+| `receipts` | false | Issue `X-Payment-Receipt` and a private `X-Receipt-Token` for read-only lookup. |
+| `resolvePrice` | unset | Quote a positive price using the normalised request and tier. |
+| `measureCost` | unset | Reconcile eligible credit charges from trusted response metrics. |
+| `persistStats` | false | Save aggregate usage by payment method and currency in a storage backend with a usage store. |
+
+See [pricing and receipts](pricing-and-receipts.md) for units, callback examples, OpenAPI extensions and reconciliation.
+
 ### Free tier
 
 | Option | Type | Default | Description |
@@ -70,7 +82,7 @@ never placed in generated environment configuration.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `blockedCountries` | `readonly string[]` | — | ISO 3166-1 alpha-2 country codes to block (403 Forbidden). Use the exported `OFAC_SANCTIONED` constant for US sanctions compliance. |
+| `blockedCountries` | `readonly string[]` | — | ISO 3166-1 alpha-2 country codes to block (403 Forbidden). The exported `OFAC_SANCTIONED` list is a static preset. Review the list for your own deployment. |
 | `countryHeader` | `string` | `'CF-IPCountry'` | HTTP header containing the country code, typically set by a CDN or reverse proxy. |
 
 ### Service metadata

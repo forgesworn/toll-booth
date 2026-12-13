@@ -10,7 +10,9 @@
 [![Node](https://img.shields.io/badge/Node-%3E%3D22-green)](https://nodejs.org/)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/TheCryptoDonkey?logo=githubsponsors&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/TheCryptoDonkey)
 
-**Monetise any API with one line of code.**
+**Make any API payable.** HTTP 402 middleware for TypeScript services and AI agents. Accept Lightning (L402), Cashu, LNURLcash bearer notes and x402 payments with Express, Hono, Deno, Bun or Cloudflare Workers.
+
+[Website and interactive demo](https://forgesworn.github.io/toll-booth/) · [Quick start](https://forgesworn.github.io/toll-booth/docs/quickstart.html) · [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.html) · [Agent guide](https://forgesworn.github.io/toll-booth/docs/agent-integration.html) · [llms.txt](https://forgesworn.github.io/toll-booth/llms.txt)
 
 **Needs:** Node.js 22.13+ (also Deno, Bun, Workers). The internet and a payment backend you run or use: Lightning, or Cashu or x402 instead. The demo uses a mock backend.
 
@@ -54,23 +56,11 @@ app.listen(3000)
 
 ---
 
-## The old way vs toll-booth
+## How a paid request works
 
-| | The old way | With toll-booth |
-|---|---|---|
-| **Step 1** | Create a Stripe account | `npm install @forgesworn/toll-booth` |
-| **Step 2** | Verify your identity (KYC) | Set your pricing: `{ '/api/resource': 10 }` |
-| **Step 3** | Integrate billing SDK | `app.use(booth.middleware)` |
-| **Step 4** | Build a sign-up page | Done. No sign-up page needed. |
-| **Step 5** | Handle webhooks, refunds, chargebacks | Done. Payments are final. |
+Set a price on an HTTP path. An unpaid client receives a 402 with the available payment methods. A client can inspect the public catalogue when you enable discovery, then pay using a compatible wallet. The booth verifies payment before passing the request upstream. You choose the backend, settlement policy and storage.
 
----
-
-## Five zeroes
-
-Zero accounts. Zero API keys. Zero chargebacks. Zero KYC. Zero vendor lock-in.
-
-Your API earns money the moment it receives a request. Clients need no relationship with you: they pay with Lightning, Cashu ecash, LNURLcash notes, x402 stablecoins or IETF Payment, whichever rails you enable. Payments settle instantly and are cryptographically final: no disputes, no reversals, no Stripe risk reviews.
+[Compare payment methods](https://forgesworn.github.io/toll-booth/guides/payment-methods.html) or [test a quote locally](docs/site/docs/quickstart.md).
 
 ---
 

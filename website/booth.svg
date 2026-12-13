@@ -1,0 +1,46 @@
+<svg viewBox="0 0 600 416" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="An illustrated mountain toll booth and striped barrier">
+ <defs>
+  <pattern id="stripes" patternUnits="userSpaceOnUse" width="36" height="17" patternTransform="skewX(-25)"><rect width="36" height="17" fill="#fff9df"/><rect width="17" height="17" fill="#ff7046"/></pattern>
+  <pattern id="dots" patternUnits="userSpaceOnUse" width="6" height="6"><circle cx="2" cy="2" r=".85" fill="#102d24" opacity=".3"/></pattern>
+  <path id="tree" d="M0 0v-22h-16l10-17h-7l10-16h-6l9-22 9 22H3l10 16H6l10 17H1V0Z"/>
+  <clipPath id="scene"><rect x="1.5" y="1.5" width="597" height="413" rx="22"/></clipPath>
+ </defs>
+ <g clip-path="url(#scene)" stroke="#102d24" stroke-width="3" stroke-linejoin="round">
+  <path fill="#cdecde" d="M0 0H600V416H0Z"/>
+  <circle cx="452" cy="105" r="62" fill="#f9ce5e"/>
+  <path d="M345 63h64m-52 8h69M65 80h80m-43-9h72m325 36h66" stroke-width="2" stroke-linecap="round"/>
+  <path d="M-20 157 99 57l105 77 81-83 182 138 104-99 61 63v154H-20Z" fill="#8abc9f"/>
+  <path d="m60 90 39-33 55 40-40-10-9 11-14-16zM239 98l46-47 72 55-58-21-8 14-18-15Z" fill="#fffbe7" stroke-width="2"/>
+  <path d="M-10 100Q89 118 176 173T379 182Q522 120 610 147V310H-10Z" fill="#598d75"/>
+  <path d="M-10 100Q89 118 176 173T379 182Q522 120 610 147V310H-10Z" fill="url(#dots)" stroke="none"/>
+  <path d="M0 231Q170 184 298 218T600 192V420H0Z" fill="#b4d66d"/>
+  <path fill="#788a79" d="M380 228h68c-55 28 181 81 290 188H-16c184-119 304-103 396-188Z"/>
+  <path d="M397 228C342 300 229 289 70 420M436 228c-39 48 132 79 226 188" stroke="#fff9df" stroke-width="6" fill="none"/>
+  <path d="M422 231l-4 12m-1 15 4 17m7 54 17 38m-201 26 285-1" fill="none" stroke="#fff9df" stroke-width="9"/>
+  <g fill="#24624e">
+   <use href="#tree" transform="translate(35 290) scale(1.9)"/><use href="#tree" transform="translate(75 268) scale(1.15)"/>
+   <use href="#tree" transform="translate(533 243) scale(1.28)"/><use href="#tree" transform="translate(572 261) scale(1.92)"/>
+   <use href="#tree" transform="translate(489 229) scale(.85)"/><use href="#tree" transform="translate(365 222) scale(.75)"/>
+  </g>
+  <g fill="#102d24">
+   <path d="m38 348 334 3-22 22H51Z"/>
+   <rect x="68" y="335" width="267" height="25" fill="#fffbe7" rx="8"/>
+   <path d="M98 155h176v180H98z" fill="#ffad54"/><path d="M245 155h42v180h-42z" fill="#ec6738"/>
+   <path d="M112 175h118v83H112zM257 175h19v83h-19z" fill="#1e564b"/>
+   <path d="m121 221 38-38m-37 54 54-54m14 45 33-33" stroke="#9fd2b4" stroke-width="5"/>
+   <path d="M172 174v83M97 280h148m-148 17h148m-148 17h148"/>
+   <rect x="85" y="253" width="160" height="16" rx="4" fill="#fffbe7"/>
+   <rect x="72" y="131" width="237" height="31" rx="6" fill="#203e32"/>
+   <path d="m70 135 23-28h195l23 28Z" fill="#fffbe7"/>
+   <rect x="126" y="74" width="124" height="51" rx="8" fill="#ddff76"/>
+   <text id="sign" x="188" y="111" text-anchor="middle" stroke="none" font-family="monospace" font-size="35" font-weight="bold" letter-spacing="5">402</text>
+   <path d="M318 288h40v54h-40Z" fill="#ffad54"/>
+   <g id="arm"><rect x="328" y="273" width="236" height="18" rx="5" fill="url(#stripes)"/></g>
+   <circle cx="338" cy="282" r="15" fill="#fffbe7"/><circle cx="338" cy="282" r="6"/>
+   <rect x="292" y="242" width="24" height="74" rx="10"/>
+   <circle id="red" cx="304" cy="260" r="8" fill="#ff674d"/><circle id="green" cx="304" cy="295" r="8" fill="#516e62"/>
+  </g>
+  <path d="M18 311h35m-14-12h17m504-29h28" stroke-width="2" stroke-linecap="round"/>
+ </g>
+ <rect x="1.5" y="1.5" width="597" height="413" rx="22" stroke="#102d24" stroke-width="3" fill="none"/>
+</svg>
