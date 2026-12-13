@@ -1,52 +1,13 @@
 # toll-booth
 
-HTTP 402 payment middleware for Node.js. Gates any API behind Lightning, Cashu, NWC, x402, or IETF Payment (draft-ryan-httpauth-payment-01) - the only middleware supporting all five rails simultaneously.
+> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
 
-## Install
+Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @forgesworn/toll-booth demo` locally with simulated payments.
 
-```bash
-npm install @forgesworn/toll-booth
-```
+- Use new Booth({ adapter: 'express', backend, pricing, upstream }) and app.use(booth.middleware). For Web Standard use adapter: 'web-standard'. Use createTollBooth from the main package and createHonoTollBooth from @forgesworn/toll-booth/hono.
+- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 or the IETF Payment draft. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
+- For LNURLcash set lnurlcash.mints to accepted hosts. Store rotated notes securely with onNoteReceived. Never replay a spent X-LNURLcash note.
+- Enable discovery: true for GET /.well-known/toll-booth and receipts: true for private receipt lookup. Keep X-Receipt-Token secret. Use pricingFromOpenApi for literal x-toll-price paths.
+- Use paymentSimulator() and memoryStorage() only in tests. For real credits use durable storage and a persistent random 32-byte root key encoded as hex.
 
-## Minimal Example
-
-```typescript
-import express from 'express'
-import { Booth } from '@forgesworn/toll-booth'
-import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
-
-const app = express()
-const booth = new Booth({
-  adapter: 'express',
-  backend: phoenixdBackend({ url: 'http://localhost:9740', password: process.env.PHOENIXD_PASSWORD! }),
-  pricing: { '/api': 10 },
-  upstream: 'http://localhost:8080',
-})
-
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
-app.post('/create-invoice', booth.createInvoiceHandler)
-app.use('/', booth.middleware)
-app.listen(3000)
-```
-
-Scaffold a project: `npx @forgesworn/toll-booth init`
-
-## Key Facts
-
-- Multi-rail: L402, x402 stablecoins, Cashu ecash, IETF Payment - all simultaneously
-- Adapters: `'express'`, `'web-standard'` (Deno/Bun/Workers); Hono: use `createHonoTollBooth()` from `@forgesworn/toll-booth/hono`
-- Backends: Phoenixd, LND, CLN, LNbits, NWC; or Cashu-only (no Lightning node)
-- Self-hosted: operators run their own infrastructure, receive their own payments
-- Credit system with volume discount tiers
-- Optional per-IP daily free tier
-- SQLite persistence (WAL mode) or in-memory storage
-- Privacy by design; IP addresses are one-way hashed, no PII stored
-
-## Links
-
-- Repository: https://github.com/forgesworn/toll-booth
-- npm: https://www.npmjs.com/package/@forgesworn/toll-booth
-- Production showcase: [satgate.forgesworn.dev](https://satgate.forgesworn.dev) - AI inference gateway
-- [Comparison with alternatives](docs/comparison.md) - vs Aperture, x402, Fewsats, Routstr
-- Guides: [Express quickstart](docs/guides/express-quickstart.md), [AI agent payments](docs/guides/ai-agent-payments.md)
-- Full docs: llms-full.txt
+[Current release](https://www.npmjs.com/package/@forgesworn/toll-booth) · [Documentation](https://forgesworn.github.io/toll-booth/docs.html) · [Source](https://github.com/forgesworn/toll-booth)

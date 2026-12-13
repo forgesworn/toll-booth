@@ -1,667 +1,784 @@
-# toll-booth — Complete API Reference
+# toll-booth
 
-> toll-booth is the server side of HTTP 402 payments: it gates any HTTP API so that AI agents and other clients can pay for and consume it using Lightning (L402), Cashu, LNURLcash, x402 stablecoins, or IETF Payment (draft-ryan-httpauth-payment-01) - no accounts, no API keys, no human in the loop. The client side, where an agent discovers and pays, is 402-mcp. toll-booth is the only middleware that accepts L402, x402, Cashu, and IETF Payment simultaneously. It's payment-rail agnostic HTTP 402 middleware that embeds in your Node.js app, supporting Express 5, Hono, Deno, Bun, and Cloudflare Workers.
+> HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.
 
-## Discovery and payment operations
+Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @forgesworn/toll-booth demo` locally with simulated payments.
 
-- Enable `discovery: true` for `GET /.well-known/toll-booth`. Check per-tier methods, sats, USD cents and accepted LNURLcash mint hosts. Use `pricingFromOpenApi(spec)` and `withPaymentMetadata(spec, pricing)` for literal paths with `x-toll-price`.
-- `resolvePrice` sets a request quote. `measureCost` meters credit requests from trusted upstream usage.
-- With `receipts: true`, keep the `X-Receipt-Token` secret. Send `Authorization: Receipt <token>` to `GET /.well-known/toll-booth/receipt` for a read-only receipt and balance. Never retry a spent LNURLcash note.
-- Use SQLite for restart recovery. Operators can review `booth.pendingPayments()` and call `booth.resolvePayment(id, actualCost)` once after checking upstream records. Enable `persistStats: true` for usage by rail and currency. Run `toll-booth doctor ./booth.config.mjs` with a trusted local configuration.
+- Use new Booth({ adapter: 'express', backend, pricing, upstream }) and app.use(booth.middleware). For Web Standard use adapter: 'web-standard'. Use createTollBooth from the main package and createHonoTollBooth from @forgesworn/toll-booth/hono.
+- Use Lightning (L402), Cashu redemption, xcashu, LNURLcash, x402 or the IETF Payment draft. NWC is a merchant Lightning backend. Keep wallet secrets out of HTTP requests and logs.
+- For LNURLcash set lnurlcash.mints to accepted hosts. Store rotated notes securely with onNoteReceived. Never replay a spent X-LNURLcash note.
+- Enable discovery: true for GET /.well-known/toll-booth and receipts: true for private receipt lookup. Keep X-Receipt-Token secret. Use pricingFromOpenApi for literal x-toll-price paths.
+- Use paymentSimulator() and memoryStorage() only in tests. For real credits use durable storage and a persistent random 32-byte root key encoded as hex.
 
-## Quick Start
+[Current release](https://www.npmjs.com/package/@forgesworn/toll-booth) · [Documentation](https://forgesworn.github.io/toll-booth/docs.html) · [Source](https://github.com/forgesworn/toll-booth)
 
-```bash
-npm install @forgesworn/toll-booth express   # express and hono are optional peer dependencies; install the one you use
-```
+# Charge per request with HTTP 402
 
-Scaffold a new project interactively:
+Put a price on a route with TypeScript, then see the exact challenge a client receives. This exercise uses a simulated Lightning backend and in-memory storage. It needs Node.js 22.13 or later and no wallet.
 
-```bash
-npx @forgesworn/toll-booth init
-```
+## Try the local demo
 
-The `init` scaffolder generates a ready-to-run project for your chosen framework (Express, Hono, Deno) and backend (Phoenixd, LND, NWC, Cashu-only), with Dockerfile, environment template, and tests included.
+Run `npx @forgesworn/toll-booth demo` and use the address printed in the terminal. Request jokes until the free allowance runs out. Check the 402 response before paying with the simulator.
 
-## Subpath Exports
+## Add a gate to an existing HTTP service
 
-| Import path | Contents |
-|-------------|----------|
-| `@forgesworn/toll-booth` | `Booth`, `createTollBooth`, core handlers, storage factories, adapters, macaroon utilities, types |
-| `@forgesworn/toll-booth/backends/phoenixd` | `phoenixdBackend` |
-| `@forgesworn/toll-booth/backends/lnd` | `lndBackend` |
-| `@forgesworn/toll-booth/backends/cln` | `clnBackend` |
-| `@forgesworn/toll-booth/backends/lnbits` | `lnbitsBackend` |
-| `@forgesworn/toll-booth/backends/nwc` | `nwcBackend` |
-| `@forgesworn/toll-booth/storage/sqlite` | `sqliteStorage` |
-| `@forgesworn/toll-booth/storage/memory` | `memoryStorage` |
-| `@forgesworn/toll-booth/adapters/express` | Express adapter factories |
-| `@forgesworn/toll-booth/adapters/web-standard` | Web Standard adapter factories |
-| `@forgesworn/toll-booth/hono` | Hono middleware + payment route sub-app (`createHonoTollBooth`) |
+Run `npm install @forgesworn/toll-booth`. Save this as `probe.mjs` and run `node probe.mjs`. An unpaid request stops at the booth, so you can inspect the response before starting the upstream.
 
-Prefer subpath imports for tree-shaking in bundled environments.
-
-## Booth Class
-
-The `Booth` class is the main entry point. It wires together the engine, storage, and adapter from a single config object.
-
-```typescript
-import { Booth } from '@forgesworn/toll-booth'
-import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
-
-const booth = new Booth({
-  adapter: 'express',
-  backend: phoenixdBackend({
-    url: 'http://localhost:9740',
-    password: process.env.PHOENIXD_PASSWORD!,
-  }),
-  pricing: { '/api/resource': 10 },
-  upstream: 'http://localhost:8080',
-})
-
-// Wire into Express:
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
-app.post('/create-invoice', booth.createInvoiceHandler)
-app.use('/', booth.middleware)
-```
-
-### BoothOptions
-
-`BoothOptions` extends `BoothConfig` with two additional fields:
-
-```typescript
-interface BoothOptions extends BoothConfig {
-  /** Select the framework adapter. */
-  adapter: 'express' | 'web-standard'
-  /**
-   * Custom storage backend. Provide this OR dbPath, not both.
-   * Defaults to SQLite at ./toll-booth.db.
-   */
-  storage?: StorageBackend
-}
-```
-
-For Hono, do not use the `Booth` class. Use `createHonoTollBooth()` from `@forgesworn/toll-booth/hono` instead (see Hono example below).
-
-### BoothConfig
-
-```typescript
-interface BoothConfig {
-  /**
-   * Lightning backend for invoice creation and status checks.
-   * Optional when using Cashu-only mode (redeemCashu provided without backend).
-   */
-  backend?: LightningBackend
-
-  /** Pricing table: route pattern -> satoshi cost per request. */
-  pricing: PricingTable
-
-  /** Upstream URL to proxy authorised requests to. */
-  upstream: string
-
-  /** Per-IP daily free allowance before payment is required. */
-  freeTier?: { requestsPerDay: number } | { creditsPerDay: number }
-
-  /**
-   * Default invoice amount in satoshis.
-   * Controls credits minted per invoice and the cost for unpriced routes
-   * when strictPricing is enabled. Default: 1000.
-   */
-  defaultInvoiceAmount?: number
-
-  /**
-   * When true, unpriced routes are challenged with a 402 instead of
-   * being proxied for free. Prevents accidental billing gaps.
-   */
-  strictPricing?: boolean
-
-  /**
-   * Macaroon signing key as a 64-character hex string (32 bytes).
-   * If omitted, a random key is generated at startup. Not safe for
-   * production: tokens are invalidated on restart.
-   */
-  rootKey?: string
-
-  /** Path to the SQLite database file. Default: ./toll-booth.db */
-  dbPath?: string
-
-  /**
-   * Trust X-Forwarded-For / X-Real-IP headers for client IP.
-   * Only enable behind a trusted reverse proxy. XFF is resolved
-   * right-to-left (the entry appended by the closest proxy), so
-   * client-prepended entries cannot spoof the resolved IP.
-   */
-  trustProxy?: boolean
-
-  /**
-   * IPs/CIDRs of trusted proxy hops (e.g. ['10.0.0.0/8']). When set, these
-   * hops are skipped during right-to-left XFF resolution.
-   */
-  trustedProxies?: string[]
-
-  /**
-   * Custom callback to resolve client IP (e.g. for Deno, Bun, Workers
-   * where the framework does not expose a standard IP field).
-   */
-  getClientIp?: (request: unknown) => string
-
-  /** Extra response headers to include on every response. */
-  responseHeaders?: Record<string, string>
-
-  /** Credit tiers for volume discounts. Used by the payment page and /create-invoice. */
-  creditTiers?: CreditTier[]
-
-  /**
-   * Cashu callback: redeem a Cashu ecash token as payment.
-   * Returns the credited amount in satoshis.
-   * When provided, the payment page shows a Cashu option and the
-   * /cashu-redeem endpoint is registered.
-   */
-  redeemCashu?: (token: string, paymentHash: string) => Promise<number>
-
-  /** Timeout in ms for upstream proxy requests. Default: 30000. */
-  upstreamTimeout?: number
-
-  /**
-   * Maximum age of stored invoices in ms. Older invoices are pruned hourly.
-   * Set to 0 to disable pruning. Default: 86400000 (24 hours).
-   */
-  invoiceMaxAgeMs?: number
-
-  /** Event hook: called after each successful payment. */
-  onPayment?: (event: PaymentEvent) => void
-
-  /** Event hook: called after each proxied request. */
-  onRequest?: (event: RequestEvent) => void
-
-  /** Event hook: called after each 402 challenge issued. */
-  onChallenge?: (event: ChallengeEvent) => void
-}
-```
-
-### Booth Instance API
-
-```typescript
-class Booth {
-  /** Main request handler: checks auth, proxies upstream. */
-  readonly middleware: unknown
-
-  /** GET /invoice-status/:paymentHash */
-  readonly invoiceStatusHandler: unknown
-
-  /** POST /create-invoice */
-  readonly createInvoiceHandler: unknown
-
-  /** POST /cashu-redeem (only present when redeemCashu is configured) */
-  readonly cashuRedeemHandler?: unknown
-
-  /** Aggregate usage statistics. Resets on restart. */
-  readonly stats: StatsCollector
-
-  /** Reset free-tier counters for all IPs. */
-  resetFreeTier(): void
-
-  /**
-   * Recover Cashu redemptions that were claimed but never settled (crash recovery).
-   * Called automatically on startup. Returns number of recovered claims.
-   */
-  recoverPendingClaims(
-    redeemFn: (token: string, paymentHash: string) => Promise<number>
-  ): Promise<number>
-
-  /** Clean up timers and database connections. */
-  close(): void
-}
-```
-
-## Types
-
-```typescript
-interface LightningBackend {
-  createInvoice(amountSats: number, memo?: string): Promise<Invoice>
-  checkInvoice(paymentHash: string): Promise<InvoiceStatus>
-}
-
-interface Invoice {
-  bolt11: string
-  paymentHash: string
-}
-
-interface InvoiceStatus {
-  paid: boolean
-  preimage?: string
-}
-
-type Currency = 'sat' | 'usd'
-
-interface PriceInfo {
-  sats?: number
-  usd?: number
-}
-
-/** Tier map: keys are tier names (must include 'default'), values are prices. */
-type TieredPricing = Record<string, number | PriceInfo>
-
-/** Accepts number (backward-compat sats), PriceInfo, or a tiered pricing map. */
-type PricingEntry = number | PriceInfo | TieredPricing
-
-type PricingTable = Record<string, PricingEntry>
-
-interface CreditTier {
-  amountSats: number   // what the user pays
-  creditSats: number   // credits received (exceeds amountSats for volume discounts)
-  label: string
-}
-
-interface PaymentEvent {
-  timestamp: string
-  paymentHash: string
-  amountSats: number
-}
-
-interface RequestEvent {
-  timestamp: string
-  endpoint: string
-  satsDeducted: number
-  remainingBalance: number
-  latencyMs: number
-  authenticated: boolean
-  currency?: Currency
-  tier?: string
-}
-
-interface ChallengeEvent {
-  timestamp: string
-  endpoint: string
-  amountSats: number
-}
-
-type EventHandler = {
-  onPayment?: (event: PaymentEvent) => void
-  onRequest?: (event: RequestEvent) => void
-  onChallenge?: (event: ChallengeEvent) => void
-}
-```
-
-## Lightning Backends
-
-### Phoenixd
-
-```typescript
-import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
-
-interface PhoenixdConfig {
-  url: string       // e.g. "http://localhost:9740"
-  password: string  // Phoenixd auth password
-  timeout?: number  // request timeout ms (default: 30000)
-}
-
-phoenixdBackend(config: PhoenixdConfig): LightningBackend
-```
-
-### LND
-
-```typescript
-import { lndBackend } from '@forgesworn/toll-booth/backends/lnd'
-
-interface LndConfig {
-  url: string           // e.g. "https://localhost:8080"
-  macaroon?: string     // admin macaroon as hex string
-  macaroonPath?: string // path to admin.macaroon file (alternative to hex)
-  timeout?: number      // request timeout ms (default: 30000)
-}
-
-lndBackend(config: LndConfig): LightningBackend
-```
-
-Either `macaroon` or `macaroonPath` must be provided.
-
-### Core Lightning (CLN)
-
-```typescript
-import { clnBackend } from '@forgesworn/toll-booth/backends/cln'
-
-interface ClnConfig {
-  url: string    // e.g. "https://localhost:3010"
-  rune: string   // rune token for authentication
-  timeout?: number
-}
-
-clnBackend(config: ClnConfig): LightningBackend
-```
-
-### LNbits
-
-```typescript
-import { lnbitsBackend } from '@forgesworn/toll-booth/backends/lnbits'
-
-interface LNbitsConfig {
-  url: string     // e.g. "https://legend.lnbits.com"
-  apiKey: string  // invoice/read API key from the LNbits wallet
-  timeout?: number
-}
-
-lnbitsBackend(config: LNbitsConfig): LightningBackend
-```
-
-Works with self-hosted or hosted LNbits instances.
-
-### NWC (Nostr Wallet Connect)
-
-```typescript
-import { nwcBackend } from '@forgesworn/toll-booth/backends/nwc'
-
-interface NwcConfig {
-  /** Merchant-owned NWC connection URI. Never accept one from a payer. */
-  nwcUrl: string
-  /** Request and response timeout in ms (default: 60000) */
-  timeout?: number
-}
-
-nwcBackend(config: NwcConfig): LightningBackend
-```
-
-Works with NIP-44 v2 NWC wallets. This is a merchant Lightning backend
-connector, not a separate payment rail. The URI is a bearer-equivalent wallet
-credential and never crosses the public HTTP boundary.
-
-## Storage Backend
-
-`StorageBackend` is an interface you can implement for custom persistence.
-
-```typescript
-interface StorageBackend {
-  credit(paymentHash: string, amount: number): void
-  debit(paymentHash: string, amount: number): DebitResult
-  balance(paymentHash: string): number
-  settle(paymentHash: string): boolean
-  isSettled(paymentHash: string): boolean
-  settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string): boolean
-  getSettlementSecret(paymentHash: string): string | undefined
-  claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean
-  pendingClaims(): PendingClaim[]
-  tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined
-  extendRecoveryLease(paymentHash: string, leaseMs: number): boolean
-  storeInvoice(paymentHash: string, bolt11: string, amountSats: number, macaroon: string, statusToken: string): void
-  getInvoice(paymentHash: string): StoredInvoice | undefined
-  getInvoiceForStatus(paymentHash: string, statusToken: string): StoredInvoice | undefined
-  pruneExpiredInvoices(maxAgeMs: number): number
-  pruneStaleRecords(maxAgeMs: number): number
-  close(): void
-}
-
-interface DebitResult {
-  success: boolean
-  remaining: number
-}
-
-interface StoredInvoice {
-  paymentHash: string
-  bolt11: string
-  amountSats: number
-  macaroon: string
-  createdAt: string
-}
-
-interface PendingClaim {
-  paymentHash: string
-  token: string
-  claimedAt: string
-}
-```
-
-Built-in implementations:
-
-```typescript
-import { sqliteStorage } from '@forgesworn/toll-booth/storage/sqlite'
-import { memoryStorage } from '@forgesworn/toll-booth/storage/memory'
-
-sqliteStorage({ path: './toll-booth.db' }): StorageBackend
-memoryStorage(): StorageBackend
-```
-
-SQLite uses WAL mode with three tables: `credits`, `invoices`, `cashu_claims`.
-`memoryStorage` is suitable for testing and ephemeral deployments.
-
-## Usage Examples
-
-### Express (Lightning)
-
-```typescript
-import express from 'express'
-import { Booth } from '@forgesworn/toll-booth'
-import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
-
-const app = express()
-app.use(express.json())
-
-const booth = new Booth({
-  adapter: 'express',
-  backend: phoenixdBackend({
-    url: process.env.PHOENIXD_URL!,
-    password: process.env.PHOENIXD_PASSWORD!,
-  }),
-  pricing: { '/api/resource': 10 },
-  upstream: 'http://localhost:8080',
-  freeTier: { requestsPerDay: 5 },  // or { creditsPerDay: 100 } for usage-based
-  creditTiers: [
-    { amountSats: 1000, creditSats: 1000, label: 'Standard' },
-    { amountSats: 5000, creditSats: 5500, label: 'Pro (10% bonus)' },
-    { amountSats: 10000, creditSats: 12000, label: 'Enterprise (20% bonus)' },
-  ],
-})
-
-app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
-app.post('/create-invoice', booth.createInvoiceHandler)
-app.use('/', booth.middleware)
-
-app.listen(3000)
-```
-
-### Web Standard (Deno, Bun, Cloudflare Workers) - Cashu-only
-
-No Lightning node required. Suitable for serverless and edge deployments.
-
-```typescript
-import { Booth } from '@forgesworn/toll-booth'
+```js
+import { Booth, memoryStorage, paymentSimulator } from '@forgesworn/toll-booth'
 
 const booth = new Booth({
   adapter: 'web-standard',
-  redeemCashu: async (token, paymentHash) => {
-    // Verify and redeem the ecash token with your Cashu mint.
-    // Return the credited amount in satoshis.
-    const wallet = new Wallet(getTokenMetadata(token).mint, { unit: 'sat' })  // Wallet, getTokenMetadata, sumProofs come from @cashu/cashu-ts
-    await wallet.loadMint()
-    const amountRedeemed = sumProofs(await wallet.receive(token)).toNumber()
-    return amountRedeemed
-  },
-  pricing: { '/api/resource': 5 },
+  backend: paymentSimulator(),
+  storage: memoryStorage(),
   upstream: 'http://localhost:8080',
+  pricing: { '/forecast': 10 },
+  discovery: true,
+  receipts: true
 })
-
-// Bun example:
-Bun.serve({
-  port: 3000,
-  async fetch(req) {
-    const url = new URL(req.url)
-    if (url.pathname === '/cashu-redeem') {
-      return booth.cashuRedeemHandler!(req)
-    }
-    if (url.pathname.startsWith('/invoice-status/')) {
-      return booth.invoiceStatusHandler(req)
-    }
-    if (url.pathname === '/create-invoice') {
-      return booth.createInvoiceHandler(req)
-    }
-    return booth.middleware(req)
-  },
-})
+try {
+  const request = new Request('https://example.org/forecast', { method: 'HEAD' })
+  const response = await booth.middleware(request)
+  console.log(response.status, response.headers.get('X-L402-Price-Sats'))
+} finally {
+  booth.close()
+}
 ```
 
-### Hono
+Expect `402 10`. Here 10 sats is the cost of one request. The invoice can buy a larger balance. In a real service keep the booth alive across requests and close it at shutdown.
+
+## Choose the next step
+
+- [Express and Hono](https://forgesworn.github.io/toll-booth/examples/frameworks.md) for a Node server.
+- [Cloudflare Workers](https://forgesworn.github.io/toll-booth/guides/workers.md) for a Web Standard handler.
+- [Payment methods](https://forgesworn.github.io/toll-booth/guides/payment-methods.md) for wallet and mint requirements.
+- [Agent discovery](https://forgesworn.github.io/toll-booth/docs/agent-integration.md) for public quotes and receipt lookup.
+
+Before accepting money, choose a real backend, route only the intended paths, configure durable storage and protect the upstream from direct access. See [configuration](https://forgesworn.github.io/toll-booth/docs/configuration.md).
+
+---
+
+# Let AI agents discover and pay for an API
+
+toll-booth runs on the seller's side. A buyer needs a client that understands an offered method, a spending policy and access to a suitable wallet. Starting with a known URL, the agent can inspect prices without creating an invoice.
+
+## Discover prices without spending
+
+With `discovery: true`, request `GET /.well-known/toll-booth`. The example below reads a local catalogue from the same middleware a server would mount. It never contacts a mint.
+
+```js
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard', storage: memoryStorage(),
+  upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
+  lnurlcash: { mints: ['mint.example.org'] },
+  discovery: true, receipts: true
+})
+try {
+  const url = 'https://example.org/.well-known/toll-booth'
+  /** @type {import('@forgesworn/toll-booth').PriceCatalogue} */
+  const catalogue = await (await booth.middleware(new Request(url))).json()
+  console.log(catalogue.routes['/forecast'].default.price.sats)
+  console.log(catalogue.methods.find(m => m.type === 'lnurlcash')?.mints)
+} finally {
+  booth.close()
+}
+```
+
+Expect 10 and the host `mint.example.org`. Check route, tier, currency, mint and budget. A dynamic price needs a fresh quote using the same inputs. A 402 may offer a larger bundle of credits than the cost of a single request. Enforce the spending limit against the amount actually paid.
+
+## Pay once and keep a receipt
+
+1. Fetch the priced route. Select one supported challenge from the 402 response.
+2. For [L402](https://forgesworn.github.io/toll-booth/payments/lightning.md), verify the invoice and return its preimage with the macaroon. For [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md), use an exact-value note from an accepted mint.
+3. With `receipts: true`, retain `X-Payment-Receipt` and store `X-Receipt-Token` privately. Use `Authorization: Receipt <token>` at `GET /.well-known/toll-booth/receipt`. This gives read-only status and balance. It cannot spend credits.
+4. Reconcile uncertain results before paying again. Never replay a note or assume an upstream operation is idempotent.
+
+## Find a service
+
+Operators can advertise public services with [402-announce](https://github.com/forgesworn/402-announce) on Nostr using kind 31402. A directory entry is a lead. Check the actual origin, terms and 402 response before paying.
+
+[402-mcp](https://github.com/forgesworn/402-mcp) provides client tools for MCP hosts. Its L402 discovery tool reads the Lightning challenge. Check the installed client's support for other methods separately. Give the client a bounded wallet and keep seller credentials on the server.
+
+---
+
+# Configuration
+
+## Booth constructor options
+
+The `Booth` constructor accepts a config object with `adapter` plus all `BoothConfig` fields:
+
+### Core options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `adapter` | `'express' \| 'web-standard'` | — | **Required.** Framework integration to use. For Hono, use `createHonoTollBooth()` directly instead. |
+| `backend` | `LightningBackend` | — | Lightning node for invoice creation and status checks. Optional when using Cashu-only mode, x402, xcashu, or lnurlcash. |
+| `pricing` | `Record<string, number \| PriceInfo \| TieredPricing>` | — | **Required.** Exact route path to cost: matching is exact after path normalisation (case-insensitive, trailing slash ignored), with no prefix or wildcard matching, so `'/api'` prices `/api` only. Values can be a number (sats), a `PriceInfo` object (`{ sats: 10, usd: 1 }`), or a tiered map (`{ default: 10, premium: 100 }`). |
+| `upstream` | `string` | — | **Required.** URL to proxy authorised requests to. |
+| `rootKey` | `string` | Random | Macaroon signing key (64 hex chars / 32 bytes). Auto-generated if omitted; **set a persistent key for production** or all macaroons are invalidated on restart. |
+| `defaultInvoiceAmount` | `number` | `1000` | Default invoice amount in sats. Used as the route cost when `strictPricing` challenges an unpriced route. |
+| `strictPricing` | `boolean` | `false` | When true, unpriced routes are challenged (402) instead of passing through free. Prevents mount-prefix mismatches from silently bypassing billing. |
+
+### Storage
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `dbPath` | `string` | `./toll-booth.db` | SQLite database file path. Mutually exclusive with `storage`. |
+| `storage` | `StorageBackend` | SQLite | Custom storage backend. Mutually exclusive with `dbPath`. Use `memoryStorage()` for tests. |
+| `invoiceMaxAgeMs` | `number` | `86400000` (24h) | Maximum age of stored invoices before automatic pruning. Set to `0` to disable. |
+
+### Discovery, pricing and operations
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `discovery` | false | Publish the route catalogue at `GET /.well-known/toll-booth`. |
+| `receipts` | false | Issue `X-Payment-Receipt` and a private `X-Receipt-Token` for read-only lookup. |
+| `resolvePrice` | unset | Quote a positive price using the normalised request and tier. |
+| `measureCost` | unset | Reconcile eligible credit charges from trusted response metrics. |
+| `persistStats` | false | Save aggregate usage by payment method and currency in a storage backend with a usage store. |
+
+See [pricing and receipts](https://forgesworn.github.io/toll-booth/docs/pricing-and-receipts.md) for units, callback examples, OpenAPI extensions and reconciliation.
+
+### Free tier
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `freeTier` | `{ requestsPerDay: number }` or `{ creditsPerDay: number }` | — | Daily free allowance per IP. Request-count mode: each request costs one unit. Credit-based mode: each request costs the route price in sats. IPs are one-way hashed with a daily-rotating salt. |
+
+### Credit system
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `creditTiers` | `CreditTier[]` | — | Volume discount tiers. Each tier specifies `amountSats` (what the user pays), `creditSats` (what they receive), and a `label`. Used by the payment page tier selector and `/create-invoice`. |
+
+### Payment rails
+
+At least one payment method is required. Multiple rails can be active simultaneously; the 402 challenge includes headers for all active rails.
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `x402` | `X402RailConfig` | x402 stablecoin payments (USDC on Base, Polygon). Requires `receiverAddress`, `network`, and a `facilitator`. |
+| `xcashu` | `XCashuConfig` | xcashu (NUT-24) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`) and `onProofsReceived` callback. |
+| `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
+| `ietfPayment` | `IETFPaymentConfig` | IETF Payment authentication (draft-ryan-httpauth-payment-01). Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
+| `ietfSession` | `SessionConfig` | IETF Payment session intent for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
+| `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
+
+NWC is configured through `nwcBackend()` as the operator's Lightning backend.
+toll-booth never accepts a payer's NWC connection URI. An NWC URI is a
+bearer-equivalent wallet credential and must remain on the wallet-owning side of
+the connection. Generated applications read it from `NWC_URI_FILE`, which must
+be a private `0600` regular file no larger than 8192 bytes; the URI itself is
+never placed in generated environment configuration.
+
+### Network and proxy
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `trustProxy` | `boolean` | `false` | Trust `X-Forwarded-For` / `X-Real-IP` headers for client IP. Enable only behind a trusted reverse proxy. XFF is resolved right-to-left (the entry appended by the closest proxy), so clients cannot spoof their IP by prepending entries. |
+| `trustedProxies` | `string[]` | — | IPs or IPv4 CIDRs of trusted proxy hops (e.g. `['10.0.0.0/8']`). When set, those hops are skipped during right-to-left XFF resolution so multi-proxy chains still resolve to the real client. |
+| `getClientIp` | `(request: unknown) => string` | — | Custom IP resolver for runtimes where the IP isn't in headers (Deno, Bun, Workers). |
+| `upstreamTimeout` | `number` | `30000` | Proxy timeout in milliseconds. |
+| `responseHeaders` | `Record<string, string>` | — | Extra headers added to every response. |
+
+### Geo-blocking
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `blockedCountries` | `readonly string[]` | — | ISO 3166-1 alpha-2 country codes to block (403 Forbidden). The exported `OFAC_SANCTIONED` list is a static preset. Review the list for your own deployment. |
+| `countryHeader` | `string` | `'CF-IPCountry'` | HTTP header containing the country code, typically set by a CDN or reverse proxy. |
+
+### Service metadata
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `serviceName` | `string` | `'toll-booth'` | Human-readable name used in invoice descriptions and 402 response bodies. |
+| `description` | `string` | — | Service description included in 402 response bodies (only when `serviceName` is set). |
+
+### Invoice rate limiting
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `invoiceRateLimit` | `{ maxPendingPerIp: number }` | Limits the number of pending (unpaid) invoices per client IP. Rate-limit `/create-invoice` at the reverse proxy level too. |
+
+### Event hooks
+
+Three optional callbacks for observing the payment lifecycle. Fire synchronously in the request path; keep them fast.
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `onPayment` | `(event: PaymentEvent) => void` | Fired once per payment hash on first successful authentication. Event: `{ timestamp, paymentHash, amountSats, currency, rail }`. |
+| `onRequest` | `(event: RequestEvent) => void` | Fired on every authenticated or free-tier request. Event: `{ timestamp, endpoint, satsDeducted, remainingBalance, latencyMs, authenticated, currency, tier }`. |
+| `onChallenge` | `(event: ChallengeEvent) => void` | Fired when a 402 payment challenge is issued. Event: `{ timestamp, endpoint, amountSats }`. |
+
+## Subpath exports
+
+Tree-shakeable imports for bundlers:
 
 ```typescript
-import { Hono } from 'hono'
+// Core
+import { Booth } from '@forgesworn/toll-booth'
 import { createTollBooth } from '@forgesworn/toll-booth'
-import { createHonoTollBooth } from '@forgesworn/toll-booth/hono'
-import type { TollBoothEnv } from '@forgesworn/toll-booth/hono'
+
+// Lightning backends
 import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
+import { lndBackend } from '@forgesworn/toll-booth/backends/lnd'
+import { clnBackend } from '@forgesworn/toll-booth/backends/cln'
+import { lnbitsBackend } from '@forgesworn/toll-booth/backends/lnbits'
+import { nwcBackend } from '@forgesworn/toll-booth/backends/nwc'
+
+// Storage
 import { sqliteStorage } from '@forgesworn/toll-booth/storage/sqlite'
+import { memoryStorage } from '@forgesworn/toll-booth/storage/memory'
 
-const backend = phoenixdBackend({
-  url: process.env.PHOENIXD_URL!,
-  password: process.env.PHOENIXD_PASSWORD!,
+// Framework adapters
+import { createExpressMiddleware } from '@forgesworn/toll-booth/adapters/express'
+import { createWebStandardMiddleware } from '@forgesworn/toll-booth/adapters/web-standard'
+import { createHonoTollBooth } from '@forgesworn/toll-booth/hono'
+
+// Geo-blocking
+import { OFAC_SANCTIONED } from '@forgesworn/toll-booth'
+```
+
+## Payment flow
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant T as toll-booth
+    participant U as Upstream API
+
+    C->>T: GET /api/resource
+    T->>T: Check free tier
+    alt Free tier available
+        T->>U: Proxy request
+        U-->>T: Response
+        T-->>C: 200 + X-Free-Remaining header
+    else Free tier exhausted
+        T-->>C: 402 + Invoice + Macaroon
+        C->>C: Pay the invoice (or redeem Cashu)
+        C->>T: GET /api/resource<br/>Authorization: L402 macaroon:preimage
+        T->>T: Verify macaroon + preimage
+        T->>T: Settle credit + debit cost
+        T->>U: Proxy request
+        U-->>T: Response
+        T-->>C: 200 + X-Credit-Balance header
+    end
+```
+
+1. Client requests a priced endpoint without credentials
+2. Free tier checked — if allowance remains, request passes through
+3. If exhausted → **402** response with BOLT-11 invoice + macaroon
+4. Client pays the Lightning invoice and gets its preimage, or redeems a Cashu token at `/cashu-redeem` (when `redeemCashu` is set) and gets a settlement secret
+5. Client sends `Authorization: L402 <macaroon>:<preimage>`, with the settlement secret in place of the preimage after a Cashu redeem
+6. Macaroon verified, credit deducted, request proxied upstream
+
+This is the L402 flow. The other rails (xcashu, LNURLcash, x402 and IETF Payment) answer the same 402 with their own headers instead of steps 4 to 6; the README covers each rail.
+
+## Hono payment app options
+
+`createHonoTollBooth({ engine })` returns `createPaymentApp(config)`, which mounts `/create-invoice`, `/invoice-status/:paymentHash` and, optionally, `/cashu-redeem`. Its option names differ slightly from `Booth`:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `storage` | `StorageBackend` | Required. Must be the same instance passed to `createTollBooth()`. |
+| `rootKey` | `string` | Required. Must be the same value passed to `createTollBooth()`, or the auth middleware cannot verify the macaroons this app mints. |
+| `tiers` | `CreditTier[]` | Required. Equivalent of `creditTiers` on `Booth`; use `[]` for none. |
+| `defaultAmount` | `number` | Required. Equivalent of `defaultInvoiceAmount` on `Booth` and `createTollBooth()`; pass the same number to both. |
+| `backend` | `LightningBackend` | Lightning backend used to create invoices. |
+| `maxPendingPerIp` | `number` | Equivalent of `invoiceRateLimit.maxPendingPerIp`. |
+| `cashuRedeem` | `(token, paymentHash) => Promise<number>` | Equivalent of `redeemCashu`; enables `/cashu-redeem`. |
+| `serviceName` | `string` | Name used in invoice descriptions. Defaults to `'toll-booth'`. |
+| `getClientIp` | `(c: Context) => string` | Custom client IP resolver. |
+
+---
+
+# TypeScript API reference
+
+Install `@forgesworn/toll-booth` as an ES module. Use Node.js 22.13 or later for the Node examples. The package ships declarations. See the [export list](https://github.com/forgesworn/toll-booth/blob/main/src/index.ts) for the complete TypeScript surface.
+
+## Create and mount a booth
+
+| Entry point | Purpose |
+| --- | --- |
+| `new Booth(options)` | Connect storage, payment methods and the Express or Web Standard adapter. |
+| `booth.middleware` | Enforce prices, verify payments and proxy authorised requests. |
+| `booth.createInvoiceHandler`, `booth.invoiceStatusHandler` | Mount invoice routes when using L402. |
+| `booth.cashuRedeemHandler` | Mount the optional Cashu redemption endpoint. |
+| `createTollBooth(config)` | Create the framework-independent engine. |
+| `createHonoTollBooth({ engine })` | Import from `@forgesworn/toll-booth/hono` for the Hono adapter. |
+| `booth.close()` | Release resources at shutdown. |
+
+## Price and reconcile
+
+- `pricingFromOpenApi(spec)` imports literal paths with `x-toll-price`. The [example contract](https://forgesworn.github.io/toll-booth/openapi.json) describes an illustrative forecast service. There is no shared hosted forecast endpoint.
+- `withPaymentMetadata(spec, pricing)` adds price metadata and 402 responses. Methods on a path share a price.
+- `resolvePrice` quotes a request. `measureCost` reconciles eligible credit requests from trusted metrics.
+- `booth.pendingPayments()` lists unfinished operations. After verifying the upstream outcome, call `booth.resolvePayment(id, actualCost)` once. This settles the local ledger. It never repeats a wallet operation.
+
+## Operate
+
+Use `memoryStorage()` for a disposable test and `sqliteStorage({ path })` for a local durable ledger. A persistent `rootKey` keeps macaroons verifiable across restarts. Set `persistStats: true` with a usage store, then read `booth.stats.snapshot().usage`.
+
+`paymentSimulator()` provides local invoice tests. `checkBackend` checks a configured backend and `failoverBackend` keeps invoice status lookups routed to the issuing backend. See the [operations guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md) for persistence and failure handling.
+
+---
+
+# Price discovery and receipts
+
+Set `discovery: true` or `receipts: true` independently on `Booth` or `createTollBooth()`. Each option reserves one path at the middleware. Route these paths through the same middleware as your paid endpoints. Both options default to off.
+
+## Discover prices
+
+`GET /.well-known/toll-booth` returns a JSON catalogue. It lists the configured routes, default and named tiers, eligible payment methods for each price, volume discounts, and the fallback price for unmatched routes. A null fallback means unpriced routes pass through. The `sats` field counts satoshis and `usd` counts US cents. For LNURLcash, look for `type: "lnurlcash"` in `methods` and check its `mints` array of accepted hosts.
+
+This public catalogue describes configuration. It creates no invoice and makes no wallet or mint availability check. Enable it only when the listed route names, prices and mint hosts are public. With discovery enabled, a HEAD request on a priced route returns a 402 price probe without consuming a free allowance or verifying a bearer credential.
+
+## Quote and meter a request
+
+When `dynamic` is true, use the catalogue as a starting price. Send the same tier and pricing inputs on the quote and paid request. Use HEAD for a lightweight probe when the pricing rule treats HEAD the same as the operation. The full 402 includes the computed `price` when a resolver is configured.
+
+```ts
+import type { PricingOptions } from '@forgesworn/toll-booth'
+
+const metering: PricingOptions = {
+  discovery: true,
+  receipts: true,
+  resolvePrice({ price, headers }) {
+    const model = headers.get('x-model') ?? 'small'
+    if (model !== 'small' && model !== 'large') throw new Error('Unknown model')
+    return price.sats! * (model === 'large' ? 4 : 1)
+  },
+  measureCost({ headers, estimate }) {
+    const tokens = headers.get('x-usage-tokens')
+    if (!tokens || !/^\d+$/.test(tokens)) return estimate
+    return Math.ceil(Number(tokens) / 100)
+  },
+}
+```
+
+Spread these options into a booth with sat-priced routes. The upstream must use the same model selector and generate its own usage header. Never trust a client-supplied token count, cost or complexity score. A resolver receives the path, method, tier, base price and filtered headers. Return a positive integer in sats or an object with positive integer `sats` and/or `usd` fields. A rejected or invalid quote returns 400 before a payment is verified. Unpriced routes still pass through unless strict pricing is on.
+
+The synchronous meter receives trusted response headers, status, estimate, currency, route, tier, elapsed milliseconds and optional bytes. Express measures the buffered body. Web Standard and Hono use Content-Length when available and measure elapsed time until the response is returned, preserving the stream. For streaming inference where usage arrives later, record the upstream request ID and reconcile using the core API at completion.
+
+The meter applies to credit payments. A return value of `undefined` keeps the estimate. Without a meter, a valid upstream `X-Toll-Cost` supplies the actual cost. Additional charges stop at the remaining credit and cost must be a whole number from zero to ten times the estimate. Session and per-request charges are fixed. Free allowances have no wallet or receipt.
+
+## Read a receipt and balance
+
+An authenticated paid request with receipts enabled returns two client headers.
+
+- `X-Payment-Receipt` contains base64url JSON with a request ID, method, currency, payment mode, estimate, charged units, creation time in Unix milliseconds, status and any associated balance.
+- `X-Receipt-Token` is a secret for read-only access. Keep it out of URLs and logs. Send `Authorization: Receipt <token>` on `GET /.well-known/toll-booth/receipt` for the receipt and current balance. Missing, unknown and expired tokens return 401. The receipt ID alone grants no access.
+
+These receipts describe the local debit. Check the issuer directly when proof of external settlement is required. IETF Payment keeps its separate `Payment-Receipt` header.
+
+For LNURLcash, present the note once in `X-LNURLcash`. The merchant must securely retain the rotated note via `onNoteReceived`. The receipt contains neither note. Use the read-only token to check a charge without presenting the spent note again. The balance is ledger credit, and the receipt does not let a caller spend it or withdraw change. Use exact-value notes unless you have a separate arrangement for residual credit.
+
+## Recover an interrupted request
+
+With receipts enabled the engine records a pending entry alongside the debit and forwards its ID as `X-Toll-Request-Id`. Have the upstream record this ID and the work performed. The built-in adapters finalise on a returned response, including a returned HTTP error. Set a meter if your upstream waives charges on some status codes. A network failure or thrown meter leaves a pending debit. A pending entry may also be an in-flight request.
+
+1. Call `booth.pendingPayments()` in trusted operator code. Match the ID against upstream records and confirm the request is no longer running.
+2. Verify actual usage before calling `booth.resolvePayment(id, actualCost)` in that entry's currency. For credit mode, zero restores all estimated credits. For session or per-request mode only the original estimate can be confirmed.
+3. Check the returned final receipt. An unknown ID, invalid cost or repeated resolution returns `undefined`. Resolution only adjusts the local ledger. It never replays an API request, rotates a note or sends a payment.
+
+Both methods also exist on the engine returned by `createTollBooth()`. Custom adapters call `engine.complete(result, { headers, status, elapsedMs, bytes })` on the proxy result before returning its client headers. A custom storage backend must implement `receipts` with atomic ledger writes.
+
+Use SQLite for restart recovery. In-memory receipts disappear on close. Booth's hourly pruning removes final receipts older than `invoiceMaxAgeMs` (default 24 hours), measured from creation. Pending entries are retained for review. If pruning is disabled, arrange your own retention. Direct engine users call `storage.pruneStaleRecords(maxAgeMs)` themselves.
+
+## OpenAPI
+
+```ts
+import { pricingFromOpenApi, withPaymentMetadata } from '@forgesworn/toll-booth'
+
+const spec = { openapi: '3.1.0', paths: { '/read': { get: { responses: { 200: { description: 'OK' } } } } } }
+const documented = withPaymentMetadata(spec, { '/read': { default: 5, large: 20 } })
+const pricing = pricingFromOpenApi(documented)
+```
+
+The exporter copies the document, adds `x-toll-price` on each priced path and supplies missing 402 responses. The importer accepts the same extension on a path or operation. A price applies to all methods on that path. Conflicting prices, invalid prices and priced templates such as `/books/{id}` are rejected. Use literal routes and resolve external references before importing.
+
+---
+
+# Troubleshoot a paid route
+
+## The route is free
+
+Check the exact path received after proxy rewriting, the mount point, and remaining free allowance. A price for `/api` does not cover `/api/forecast`. Enable discovery only for public routes and compare the catalogue with a HEAD probe and an unpaid GET.
+
+## The agent cannot see a method
+
+Read the selected tier's price units and methods. A sats-only route cannot offer a USD-only settlement. Confirm the client understands that method. A Cashu wallet cannot automatically present an LNURLcash note.
+
+## A paid request failed
+
+Check the receipt with its private token and examine `pendingPayments()`. Reconcile against the upstream before calling `resolvePayment`. If a mint already rotated a note, protect the replacement. Avoid retrying a spent note. Restore the existing ledger and signing key if a restart invalidated credits.
+
+## The backend is unavailable
+
+Run `npx @forgesworn/toll-booth doctor ./booth.config.mjs` on a trusted local module exporting the booth options. This executes the module and may contact the configured backend. Redact credentials before sharing diagnostics. To isolate routing from backend availability, repeat the [local probe](https://forgesworn.github.io/toll-booth/docs/quickstart.md).
+
+[Report a security issue privately](https://github.com/forgesworn/toll-booth/blob/main/SECURITY.md).
+
+---
+
+# Accept Bitcoin over Lightning with L402
+
+A client asks for a priced resource. The booth replies with HTTP 402 and a `WWW-Authenticate` challenge containing a macaroon and a Lightning invoice. The client pays the invoice, then sends `Authorization: L402 <macaroon>:<preimage>` on the original request. Keep both parts private.
+
+## Settle a test invoice
+
+Run this in Node.js with the package installed. The preimage stays in memory. The simulator cannot move funds.
+
+```js
+import { Booth, memoryStorage, paymentSimulator } from '@forgesworn/toll-booth'
+
+const backend = paymentSimulator()
+const booth = new Booth({
+  adapter: 'web-standard', backend, storage: memoryStorage(),
+  upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
+  defaultInvoiceAmount: 10
 })
+try {
+  const url = 'https://example.org/forecast'
+  const { l402 } = await (await booth.middleware(new Request(url))).json()
+  const preimage = backend.settle(l402.payment_hash)
+  const poll = new Request(new URL(l402.payment_url, url))
+  const status = await (await booth.invoiceStatusHandler(poll)).json()
+  console.log(status.paid, status.preimage === preimage)
+} finally {
+  booth.close()
+}
+```
 
-const storage = sqliteStorage({ path: './toll-booth.db' })
-const rootKey = process.env.ROOT_KEY!
+Expect `true true`. No upstream call is needed to test invoice settlement. Use the [Express example](https://forgesworn.github.io/toll-booth/examples/frameworks.md) to mount the invoice routes.
 
+## Choose a backend
+
+The seller can use Phoenixd, LND, Core Lightning, LNbits or a merchant-owned NWC connection. Only give the service the capabilities it needs. An NWC connection is a backend secret and should never come from a payer request. For a restart-safe configuration, keep the signing key and storage stable. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).
+
+---
+
+# Redeem Cashu for API credits
+
+Choose redemption when the client wants reusable L402 credentials. Implement `redeemCashu(token, paymentHash)` on the seller. In Express mount `booth.cashuRedeemHandler` at `POST /cashu-redeem` before the gated middleware. In Hono configure the payment app with the same redemption callback, storage and signing key.
+
+## What the callback owns
+
+1. Validate the mint against your allowlist and check the token unit. Treat the token as money.
+2. Swap proofs at the trusted mint. Store the received proofs and the amount against the payment hash in durable storage.
+3. Return the amount redeemed in sats. A retry for a completed hash must return its recorded amount without swapping the token again.
+
+The booth tracks redemption claims with a lease. The callback must handle an uncertain swap itself. Simulate a crash after settlement and confirm recovery before accepting value. The client uses the returned settlement secret with the macaroon in place of a Lightning preimage.
+
+If your wallet already sends tokens on the original request, see [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md). An [LNURLcash note](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md) uses a different protocol.
+
+---
+
+# Accept Cashu in one request with xcashu
+
+For clients implementing NUT-24, the 402 response advertises the amount, unit and accepted mints. The client attaches a token directly in `X-Cashu` on the retry. This saves the separate redemption call.
+
+## Inspect a direct-header challenge
+
+```js
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard', storage: memoryStorage(),
+  xcashu: { mints: ['https://mint.example.org'], unit: 'sat' },
+  pricing: { '/forecast': 10 }, upstream: 'http://localhost:8080'
+})
+try {
+  const response = await booth.middleware(new Request('https://api.example.org/forecast'))
+  console.log(response.status, response.headers.has('X-Cashu'))
+} finally {
+  booth.close()
+}
+```
+
+Expect `402 true`. This fixture never submits proofs. For real traffic configure trusted mint URLs and use `onProofsReceived` to secure the swapped proofs. Check the unit of every price. A USD-denominated mint needs a USD price in cents. Test mint outages and duplicate spends with test funds.
+
+Compare [Cashu redemption](https://forgesworn.github.io/toll-booth/payments/cashu.md) if the buyer needs an L402 credential.
+
+---
+
+# Accept LNURLcash bearer notes
+
+A note is a withdraw URL containing a secret. With the proposed [LUD-25](https://github.com/lnurl/luds/pull/301) flow, a mint rotates the secret into the seller's control. A second presentation of the old secret cannot buy another request.
+
+## Configure accepted mint hosts
+
+Use `lnurlcash.mints` and a price in sats. This challenge-only fixture needs no Lightning node or live mint. Run it with Node after the [quick start](https://forgesworn.github.io/toll-booth/docs/quickstart.md).
+
+```js
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard',
+  storage: memoryStorage(),
+  lnurlcash: { mints: ['mint.example.org'], requireSignature: true },
+  pricing: { '/forecast': 10 },
+  upstream: 'http://localhost:8080',
+  discovery: true, receipts: true
+})
+try {
+  const response = await booth.middleware(new Request('https://api.example.org/forecast'))
+  const { lnurlcash } = await response.json()
+  console.log(response.status, lnurlcash.amount, lnurlcash.methodDetails.mints)
+  console.log(response.headers.get('X-LNURLcash')?.startsWith('lnurlcashreq1'))
+} finally {
+  booth.close()
+}
+```
+
+The challenge includes the decimal string `"10"`, the allowed host and a payment request prefixed with `lnurlcashreq1`. The payer answers with an actual bearer note URL in `X-LNURLcash`. Never paste a real URL into a browser demo, agent chat, trace or bug report.
+
+## Receive and retain the replacement
+
+Before going live, configure `onNoteReceived` to save the rotated note securely and durably. The booth does not wait for an async callback or retry failures. Monitor persistence errors and plan for interruption. The replacement secret controls the value. Keep it recoverable even if local crediting fails. A failed request can still involve a successful mint operation. Reconcile the mint and your own records before any retry.
+
+`requireSignature: true` requires a certified note and certified replacement. Confirm that your mint supports this. The library understands the newer `c` and older `sig` certificate shapes. See [Moneyer](https://github.com/forgesworn/moneyer) for an example mint and [Notecase](https://github.com/forgesworn/notecase) for a wallet.
+
+Prefer an exact-value note. A receipt can report leftover credit but cannot withdraw change or authorise another spend. To sweep a received note, see [meltNoteToLightning](https://github.com/forgesworn/toll-booth#lnurlcash-bearer-notes-via-proposed-lud-25). Test settlement and recovery with disposable fixtures before accepting value.
+
+---
+
+# Price an API in USDC with x402
+
+The server can quote stablecoin payments alongside Lightning. Set a `usd` price in US cents, choose the receiver and network, and supply an `X402Facilitator`. This local fixture offers a quote and deliberately rejects every attempted settlement.
+
+```js
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard', storage: memoryStorage(),
+  upstream: 'http://localhost:8080', pricing: { '/forecast': { usd: 2 } },
+  x402: {
+    receiverAddress: '0x' + '1'.repeat(40), network: 'base-sepolia',
+    facilitator: { async verify() { return { valid: false, txHash: '', amount: 0, sender: '' } } }
+  }
+})
+try {
+  const response = await booth.middleware(new Request('https://api.example.org/forecast'))
+  console.log(response.status, response.headers.has('Payment-Required'))
+} finally {
+  booth.close()
+}
+```
+
+## Check units before accepting a payment
+
+Expect `402 true`. Decode `PAYMENT-REQUIRED` and check the exact network, asset, amount and recipient with your intended client. This implementation puts the configured cent count in the wire amount. Other clients and facilitators may expect token base units or different network identifiers. Test that conversion and settlement end to end before enabling a pair.
+
+The operator's verifier must confirm final settlement and return the verified transaction identity. Reject mismatches, failed transactions and replay. A signed payload alone does not establish settlement. Review the [facilitator contract](https://github.com/forgesworn/toll-booth/blob/main/src/core/x402-types.ts).
+
+---
+
+# Use the IETF Payment draft with Lightning
+
+This implementation targets the expired `draft-ryan-httpauth-payment-01` Internet-Draft. Confirm the exact draft version with your client. A charge is associated with a request. Clients send the resulting credential with the Payment authentication scheme.
+
+## Inspect an offer
+
+```js
+import { Booth, memoryStorage, paymentSimulator } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard', storage: memoryStorage(),
+  upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
+  backend: paymentSimulator(), ietfPayment: { realm: 'api.example.org' }
+})
+try {
+  const response = await booth.middleware(new Request('https://api.example.org/forecast'))
+  console.log(response.status, response.headers.get('WWW-Authenticate')?.includes('Payment'))
+} finally {
+  booth.close()
+}
+```
+
+Expect `402 true`. Keep a stable secret and a meaningful realm in a real deployment. Check challenge expiry and request binding before retrying.
+
+## Streaming sessions
+
+A session holds a deposit across requests. Enabling `ietfSession` also requires `ietfPayment` and a backend capable of `sendPayment()` for refunds. The simulator above is for charges. Test closing, expiry and failed refunds before enabling sessions. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).
+
+---
+
+# L402, Cashu, LNURLcash or x402?
+
+Start with the wallet your buyers already have and the settlement work your service can perform. A single route can offer multiple methods. A buyer completes one method for the request.
+
+| Method | What a client supplies | What the operator needs |
+| --- | --- | --- |
+| [L402](https://forgesworn.github.io/toll-booth/payments/lightning.md) | Macaroon and Lightning preimage | Lightning invoice backend |
+| [Cashu redemption](https://forgesworn.github.io/toll-booth/payments/cashu.md) | Token for a pending challenge | Redemption callback, durable claims |
+| [xcashu](https://forgesworn.github.io/toll-booth/payments/xcashu.md) | Token in X-Cashu | Accepted Cashu mint URLs |
+| [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.md) | Bearer note in X-LNURLcash | Accepted mint hosts and secure replacement custody |
+| [x402](https://forgesworn.github.io/toll-booth/payments/x402.md) | Signed stablecoin payment | Receiver, network and settlement verifier |
+| [IETF Payment](https://forgesworn.github.io/toll-booth/payments/ietf-payment.md) | Payment credential | Compatible draft client and Lightning backend |
+
+## Example decisions
+
+For a developer who already runs LND, start with L402 and keep the same client credential for subsequent calls while it has credit. For a wallet carrying bearer notes, use LNURLcash and confirm the wallet can create the exact denomination. A client holding Cashu proofs needs a Cashu flow instead.
+
+For a mixed audience, set independent sat and US cent prices and only advertise methods you can settle. There is no implicit exchange rate. Read the eligible methods per tier in [the catalogue](https://forgesworn.github.io/toll-booth/docs/agent-integration.md).
+
+Nostr Wallet Connect (NWC) is one way for the seller to reach a Lightning wallet. Keep that connection URI private.
+
+---
+
+# Charge for Ollama inference by token
+
+A short answer and a long completion cost different amounts to serve. Start with a maximum affordable request, then reconcile eligible credit payments from the upstream's own usage measurement.
+
+## Work through a quote
+
+Suppose a small model costs one sat per 100 tokens, rounded up. You reserve 20 sats for at most 2,000 billable tokens. The upstream reports 630 tokens. Charge 7 sats and release the remaining 13 to the credit balance. A request that can exceed 2,000 tokens needs a larger reservation or a lower limit.
+
+1. Restrict the model list, prompt size and completion limit at a trusted proxy. Include prompt tokens and all returned choices in the upper bound.
+2. Use `resolvePrice` to select the reserve. Keep the request inputs consistent from the quote through execution.
+3. Attach the trusted token count at the upstream. For streaming, collect final usage and handle disconnects. Reject caller-supplied usage headers.
+4. Use `measureCost` on eligible credit requests and review interrupted requests with `pendingPayments()`. A fixed per-request payment needs its own limit.
+
+[Pricing and receipts](https://forgesworn.github.io/toll-booth/docs/pricing-and-receipts.md) contains the metering code. Check the rounding boundary at 100 and 101 tokens, missing usage, and a disconnect after the model has started.
+
+## Case study · Satgate
+
+[Satgate](https://github.com/TheCryptoDonkey/satgate) fronts OpenAI-compatible endpoints such as Ollama. It handles model discovery, capacity, prompt and completion accounting, and streaming. The booth handles payment challenges and credits. The application knows which model ran and how many tokens were used. That separation lets the operator change model prices independently of the wallet.
+
+For a local spike, start with a small model and mocked payments. Compare the usage reported by the model against the final charge. Test the largest allowed input as well as an empty completion before exposing the service.
+
+---
+
+# Gate an API on Cloudflare Workers
+
+Use the Web Standard adapter and pass a Request to the middleware. Start with a challenge-only fixture on a local worker. Install the package and bundle with Node.js compatibility enabled. Deno and Bun can use the same handler shape.
+
+```js
+import { Booth, memoryStorage } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'web-standard', storage: memoryStorage(),
+  rootKey: '0123456789abcdef'.repeat(4), // disposable fixture only
+  upstream: 'https://upstream.example.org', invoiceMaxAgeMs: 0,
+  pricing: { '/forecast': 10 }, strictPricing: true, discovery: true,
+  lnurlcash: { mints: ['mint.example.org'] }
+})
+export default {
+  /** @param {Request} request */
+  async fetch(request) {
+    if (!['GET', 'HEAD'].includes(request.method)) return new Response(null, { status: 405 })
+    if (request.headers.has('X-LNURLcash')) return new Response(null, { status: 400 })
+    return booth.middleware(request)
+  }
+}
+```
+
+Ask for `/forecast` and expect a 402, then inspect `/.well-known/toll-booth`. This example refuses submitted notes. The fixed key and memory store are disposable. For a local runtime example see the [workerd test](https://github.com/forgesworn/toll-booth/tree/main/scripts/consumer).
+
+## Before production
+
+Workers can serve successive calls from different isolates. A memory ledger can disappear between requests. Use a durable, consistent implementation of the storage contract and provision the same random root key securely across instances. The default Node SQLite driver targets Node hosts. Check your specific runtime, bundle and storage with a complete payment and restart test.
+
+If accepting notes, implement secure replacement custody before lifting the fixture's note rejection. If adding Lightning, mount invoice creation and status handlers and test them through the deployed router.
+
+---
+
+# Sell API access without customer accounts
+
+For a public weather feed, a client often needs one answer. The server can check payment for that answer without creating a customer profile or provisioning a long-lived API key.
+
+## Design one paid route
+
+Give `/forecast` a price of 10 sats. Keep `/health` public. Route only those two paths to the service, because unmatched paths pass through by default. Check the normalised paths after any proxy rewrite. If every route should cost something, consider `strictPricing` and set its fallback amount explicitly.
+
+With L402 a buyer can acquire credit once and present the credential on subsequent calls. A note holder can instead present an exact-value LNURLcash note. Neither client needs a customer password. The credential or note still needs the same care as any other secret.
+
+## Failure and support
+
+- Quote the price per call and the invoice amount separately. Make credit purchases clear.
+- Give buyers a read-only receipt for support. Ask for a receipt identifier rather than the private lookup token.
+- If an upstream times out, check whether the operation completed before retrying. For a write operation, use application-level idempotency keys.
+- Maintain ordinary access control for private data. Paying for a request does not prove a right to another person's records.
+
+## Case study · Sats for Laughs
+
+The former hosted joke API sold a single joke for 21 sats. A small independent upstream made it easy to check whether the request reached the service before payment. Recreate it locally with the [example app](https://github.com/forgesworn/toll-booth/tree/main/examples/sats-for-laughs). Test the last free call, the first unpaid call and a paid retry. The hosted instance has retired.
+
+---
+
+# Choosing between Aperture and toll-booth
+
+Start with the boundary where you want to enforce payment. [Lightning Labs Aperture](https://github.com/lightninglabs/aperture) is a Go reverse proxy for L402 over REST and gRPC. toll-booth embeds in a TypeScript service or fronts an HTTP upstream.
+
+| Decision | Where to start |
+| --- | --- |
+| Existing gRPC services with Lightning access | Try Aperture's native gRPC proxy. |
+| Express, Hono or a Web Standard handler | Add toll-booth at the application boundary. |
+| Existing L402 client | Check its macaroon, invoice, expiry and retry behaviour against each server. |
+| Buyers holding Cashu or LNURLcash | Test the matching toll-booth method with your accepted mints. |
+| Per-token charging | Test a reserve and measured settlement using trusted response metrics. |
+
+## Migrating a paid service
+
+Inventory outstanding balances and credential lifetimes first. Keep the old path available to honour existing purchases. Give a test route the same application response behind both gates, then compare the challenge, invoice amount, paid retry and expiry with a disposable wallet. Do not assume signing keys or ledger records transfer between implementations.
+
+Choose based on the interfaces you actually need. For an HTTP client supporting multiple payment methods, [compare the challenges](https://forgesworn.github.io/toll-booth/guides/payment-methods.md) before deploying.
+
+---
+
+# Express and Hono examples
+
+Install `@forgesworn/toll-booth` and the framework you use. These examples use in-memory storage and simulated Lightning invoices so you can inspect 402 responses locally. They gate the literal path `/forecast`. Unpriced paths pass through by default.
+
+## Express
+
+Install `express`, save as `server.mjs` and run `node server.mjs`. Visit `http://127.0.0.1:3000/forecast`. The invoice endpoints go before the middleware.
+
+```js
+import express from 'express'
+import { Booth, memoryStorage, paymentSimulator } from '@forgesworn/toll-booth'
+
+const booth = new Booth({
+  adapter: 'express', storage: memoryStorage(), backend: paymentSimulator(),
+  upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
+  discovery: true, receipts: true
+})
+const app = express()
+app.use(express.json({ limit: '64kb' }))
+app.get('/invoice-status/:paymentHash', booth.invoiceStatusHandler)
+app.post('/create-invoice', booth.createInvoiceHandler)
+app.use(booth.middleware)
+app.listen(3000, '127.0.0.1')
+```
+
+## Hono
+
+Install `hono`. The core engine and payment app share the signing key, backend and ledger. Hono serves paid content in its own handler. Mount the auth middleware on the discovery paths too if you enable those options.
+
+```js
+import { randomBytes } from 'node:crypto'
+import { Hono } from 'hono'
+import { createTollBooth, memoryStorage, paymentSimulator } from '@forgesworn/toll-booth'
+import { createHonoTollBooth } from '@forgesworn/toll-booth/hono'
+
+const shared = {
+  backend: paymentSimulator(), storage: memoryStorage(),
+  rootKey: randomBytes(32).toString('hex')
+}
 const engine = createTollBooth({
-  pricing: { '/api/resource': 10 },
-  backend,
-  storage,
-  rootKey,
-  freeTier: { requestsPerDay: 5 },
+  ...shared, pricing: { '/forecast': 10 }, upstream: 'http://localhost:8080',
+  defaultInvoiceAmount: 10
 })
-
-const { authMiddleware, createPaymentApp } = createHonoTollBooth({
-  engine,
-  trustProxy: true,
-})
-
-const paymentApp = createPaymentApp({
-  storage,
-  rootKey,
-  backend,
-  tiers: [
-    { amountSats: 1000, creditSats: 1000, label: 'Standard' },
-    { amountSats: 5000, creditSats: 5500, label: 'Pro (10% bonus)' },
-  ],
-  defaultAmount: 1000,
-})
-
-const app = new Hono<TollBoothEnv>()
-app.route('/pay', paymentApp)      // payment routes: /pay/create-invoice, /pay/invoice-status/:paymentHash
-app.use('/*', authMiddleware)       // auth middleware on all other routes
-app.get('/api/data', (c) => {
-  const balance = c.get('tollBoothCreditBalance')
-  return c.json({ data: 'your response', creditBalance: balance })
-})
-
+const gate = createHonoTollBooth({ engine })
+const app = new Hono()
+app.route('/', gate.createPaymentApp({ ...shared, tiers: [], defaultAmount: 10 }))
+app.use('/forecast', gate.authMiddleware)
+app.get('/forecast', c => c.json({ sky: 'clear' }))
 export default app
 ```
 
-The Hono adapter provides `createHonoTollBooth()` which returns an `authMiddleware` and a `createPaymentApp()` factory. The payment app is a Hono sub-app with `/create-invoice`, `/invoice-status/:paymentHash`, and optional `/cashu-redeem` routes. Context variables (`TollBoothEnv`) expose payment state to downstream handlers via `c.get()`.
-
-### Custom LightningBackend
-
-```typescript
-import type { LightningBackend } from '@forgesworn/toll-booth'
-
-const myBackend: LightningBackend = {
-  async createInvoice(amountSats, memo) {
-    // Call your Lightning node API.
-    return { bolt11: '...', paymentHash: '...' }
-  },
-  async checkInvoice(paymentHash) {
-    // Check payment status.
-    return { paid: true, preimage: '...' }
-  },
-}
-```
-
-## IETF Payment Rail
-
-toll-booth implements draft-ryan-httpauth-payment-01, an expired IETF Internet-Draft for HTTP-native payment authentication.
-
-### IETFPaymentConfig
-
-```typescript
-interface IETFPaymentConfig {
-  /** Protection space (e.g. 'api.example.com'). Used in WWW-Authenticate realm. */
-  realm: string
-  /** 64-char hex HMAC secret for stateless challenge binding. Auto-derived from rootKey if omitted. */
-  hmacSecret?: string
-  /** Challenge expiry in seconds. Default: 900 (15 minutes). */
-  challengeExpirySecs?: number
-  /** Human-readable service description for challenges. */
-  description?: string
-}
-```
-
-Enable by adding `ietfPayment` to your Booth config:
-
-```typescript
-const booth = new Booth({
-  adapter: 'express',
-  backend: phoenixdBackend({ url: 'http://localhost:9740', password: process.env.PHOENIXD_PASSWORD! }),
-  pricing: { '/api/resource': 10 },
-  upstream: 'http://localhost:8080',
-  ietfPayment: {
-    realm: 'api.example.com',
-    description: 'Pay-per-request API access',
-  },
-})
-```
-
-### Challenge Flow
-
-1. Client requests a priced endpoint without credentials.
-2. toll-booth creates a Lightning invoice via the configured backend.
-3. A charge request object (amount, currency, invoice, paymentHash, network) is encoded as base64url JCS (JSON Canonicalisation Scheme, RFC 8785).
-4. An HMAC-SHA256 challenge ID is computed over a 7-slot positional scheme: `realm | method | intent | request | expires | digest | opaque`. This binds the challenge statelessly - no database lookup needed.
-5. The server responds with HTTP 402 and a `WWW-Authenticate: Payment` header containing `id`, `realm`, `method="lightning"`, `intent="charge"`, `request`, and `expires` parameters.
-
-### Verification Flow
-
-1. Client pays the Lightning invoice and obtains the preimage.
-2. Client constructs an `IETFCredential` JSON object containing the original challenge parameters (with `id`), and a `payload` with the preimage.
-3. Client base64url-encodes the credential and sends `Authorization: Payment <base64url-credential>`.
-4. toll-booth decodes the credential, reconstructs the challenge parameters, and verifies the HMAC-SHA256 challenge ID (timing-safe comparison).
-5. Expiry is checked against the `expires` field.
-6. The charge request is decoded from the challenge's `request` parameter to extract the payment hash.
-7. `SHA256(preimage)` is compared against the payment hash using timing-safe comparison.
-8. On success, the request is proxied upstream.
-
-### Payment-Receipt Header
-
-On successful IETF Payment authentication, toll-booth injects a `Payment-Receipt` response header. The value is a base64url-encoded JSON object:
-
-```typescript
-interface IETFReceipt {
-  status: 'success'
-  method: string       // e.g. 'lightning'
-  timestamp: string    // ISO 8601
-  reference: string    // payment hash
-  challengeId?: string // HMAC challenge ID
-}
-```
-
-### Key Properties
-
-- **Stateless** - challenges are HMAC-bound; no server-side session storage required.
-- **Draft-based** - implements an expired IETF Internet-Draft (not a standard) for interoperability with clients and servers that implement the same draft.
-- **Multi-rail compatible** - runs alongside L402, x402, and Cashu rails on the same deployment. The `WWW-Authenticate` response includes challenges from all active rails simultaneously.
-- **Lightning-settled** - uses the same Lightning backend as L402 for invoice creation and payment verification.
-
-## Payment Flow
-
-1. Client requests a priced endpoint without credentials.
-2. Free tier checked per IP per day; if allowance remains (requests or sats budget) the request is proxied.
-3. Free tier exhausted: HTTP 402 response with BOLT-11 invoice and a macaroon.
-4. Client pays the Lightning invoice, or redeems a Cashu token at `/cashu-redeem` (when `redeemCashu` is set) and uses the returned settlement secret in place of the preimage. The other rails (xcashu, LNURLcash, x402, IETF Payment) answer the 402 with their own headers instead of steps 4 to 6.
-5. Client sends `Authorization: L402 <macaroon>:<preimage>` on subsequent requests.
-6. Macaroon verified against root key; preimage validated against payment hash.
-7. Credits deducted per request from the payment-hash balance.
-8. Credits exhausted: new 402 issued with a fresh invoice.
-
-## Links
-
-- Repository: https://github.com/forgesworn/toll-booth
-- npm: https://www.npmjs.com/package/@forgesworn/toll-booth
-- Production showcase: [satgate](https://satgate.forgesworn.dev) - AI inference gateway built on toll-booth
-- Run the demo yourself: `npx @forgesworn/toll-booth demo` (mock Lightning, localhost), or [examples/sats-for-laughs](examples/sats-for-laughs/) for the full joke API (the hosted demo was retired in October 2026)
-- [Comparison with alternatives](docs/comparison.md) - feature matrix vs Aperture, x402, Fewsats, Routstr
-- Guides: [Express quickstart](docs/guides/express-quickstart.md), [AI agent payments](docs/guides/ai-agent-payments.md), [Ollama monetisation](docs/guides/ollama-monetisation.md)
-- Reference deployment: examples/valhalla-proxy/ (Docker Compose, Express + Phoenixd)
-- Licence: MIT
+A test can call `await app.request('/forecast')` on the default export. Expect HTTP 402 before payment. Switch to durable storage and a persistent root key before selling credits.

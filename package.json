@@ -2,7 +2,7 @@
   "name": "@forgesworn/toll-booth",
   "version": "6.7.0",
   "type": "module",
-  "description": "Monetise any API with HTTP 402 payments. Payment-rail agnostic middleware for Express, Hono, Deno, Bun, and Workers.",
+  "description": "HTTP 402 middleware for paid APIs and AI agents. Accept Lightning (L402), Cashu, LNURLcash and x402 with Express, Hono, Deno, Bun or Workers.",
   "license": "MIT",
   "engines": {
     "node": ">=22.13"
@@ -41,13 +41,19 @@
     "api-monetization",
     "x402",
     "self-hosted",
-    "privacy"
+    "privacy",
+    "lnurlcash",
+    "lud-25",
+    "xcashu",
+    "nut-24",
+    "pay-per-request",
+    "api-payments"
   ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/forgesworn/toll-booth.git"
   },
-  "homepage": "https://github.com/forgesworn/toll-booth#readme",
+  "homepage": "https://forgesworn.github.io/toll-booth/",
   "funding": {
     "type": "lightning",
     "url": "lightning:profusemeat89@walletofsatoshi.com"
@@ -106,7 +112,8 @@
     "!dist/**/*.map",
     "!dist/**/*.d.ts.map",
     "llms.txt",
-    "llms-full.txt"
+    "llms-full.txt",
+    "llms-small.txt"
   ],
   "scripts": {
     "build": "rm -rf dist && tsc",
@@ -119,7 +126,11 @@
     "test:integration:cashu": "bash scripts/test-integration.sh --cashu-only",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run check:publish-dependencies && npm run build && npm test",
-    "prepare": "patch-package"
+    "prepare": "patch-package",
+    "build:docs": "node scripts/build-docs.mjs",
+    "check:docs": "node scripts/build-docs.mjs --check",
+    "test:site": "node scripts/test-site.mjs",
+    "check:discovery": "node scripts/check-discovery.mjs"
   },
   "dependencies": {
     "@cashu/cashu-ts": "4.13.0",
@@ -152,9 +163,11 @@
     "hono": "^4.12.8",
     "lnurlcash-conformance": "0.16.2",
     "lnurlcash-conformance-0-13": "npm:lnurlcash-conformance@0.13.1",
+    "marked": "17.0.5",
     "moneyer-legacy": "npm:@forgesworn/moneyer@0.3.1",
     "nostr-tools": "^2.24.1",
     "patch-package": "^8.0.1",
+    "playwright": "1.61.1",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "vitest": "^5.0.5"
