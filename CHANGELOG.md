@@ -1,3 +1,11 @@
+## 6.6.0 (2026-12-13)
+
+### Features
+
+- connect streaming sessions, typed handlers and operator payment tools (#142)
+
+
+
 ## 6.5.3 (2026-12-13)
 
 ### Bug Fixes
