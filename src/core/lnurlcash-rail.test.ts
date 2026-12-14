@@ -32,7 +32,7 @@ describe('lnurlcash-rail', () => {
 
   beforeAll(async () => {
     mint = await createMockMint()
-    config = { mints: [`127.0.0.1:${mint.port}`] }
+    config = { mints: [`127.0.0.1:${mint.port}`], onNoteReceived: () => {} }
   })
 
   afterAll(async () => {
@@ -42,6 +42,10 @@ describe('lnurlcash-rail', () => {
   describe('type and flags', () => {
     it('has type lnurlcash', () => {
       expect(createLnurlcashRail(config).type).toBe('lnurlcash')
+    })
+
+    it('requires onNoteReceived, which receives the only copy of each rotated note', () => {
+      expect(() => createLnurlcashRail({ mints: config.mints } as LnurlcashRailConfig)).toThrow(/onNoteReceived/)
     })
 
     it('supports credit mode', () => {
@@ -150,7 +154,7 @@ describe('lnurlcash-rail', () => {
     })
 
     it('normalises a configured mint URL down to its host', async () => {
-      const rail = createLnurlcashRail({ mints: ['https://mint.example.com/.well-known/lnurlw/mint'] })
+      const rail = createLnurlcashRail({ mints: ['https://mint.example.com/.well-known/lnurlw/mint'], onNoteReceived: () => {} })
       const fragment = await rail.challenge('/api', { sats: 10 })
       expect(fragment.body).toMatchObject({
         lnurlcash: { methodDetails: { mints: ['mint.example.com'] } },
@@ -211,7 +215,7 @@ describe('lnurlcash-rail', () => {
     })
 
     it('rejects a note from a mint that is not configured', async () => {
-      const rail = createLnurlcashRail({ mints: ['mint.example.com'] }, memoryStorage())
+      const rail = createLnurlcashRail({ mints: ['mint.example.com'], onNoteReceived: () => {} }, memoryStorage())
       const note = fundedNote(mint, 21_000)
       const result = await rail.verify(makeReq({ 'x-lnurlcash': note }), { sats: 10 })
       expect(result.authenticated).toBe(false)
@@ -274,7 +278,7 @@ describe('lnurlcash-rail', () => {
     it('accepts an unsigned note by default', async () => {
       const unsignedMint = await createMockMint({ signatures: false })
       try {
-        const rail = createLnurlcashRail({ mints: [`127.0.0.1:${unsignedMint.port}`] }, memoryStorage())
+        const rail = createLnurlcashRail({ mints: [`127.0.0.1:${unsignedMint.port}`], onNoteReceived: () => {} }, memoryStorage())
         const result = await rail.verify(makeReq({ 'x-lnurlcash': fundedNote(unsignedMint, 21_000) }), { sats: 10 })
         expect(result.authenticated).toBe(true)
       } finally {
@@ -360,7 +364,7 @@ describe('lnurlcash-rail', () => {
       const port = closed.port
       await closed.close()
 
-      const rail = createLnurlcashRail({ mints: [`127.0.0.1:${port}`] }, memoryStorage())
+      const rail = createLnurlcashRail({ mints: [`127.0.0.1:${port}`], onNoteReceived: () => {} }, memoryStorage())
       const result = await rail.verify(makeReq({ 'x-lnurlcash': note }), { sats: 10 })
       expect(result.authenticated).toBe(false)
     })
@@ -369,7 +373,7 @@ describe('lnurlcash-rail', () => {
       const slow = await createMockMint({ slowMs: 500 })
       try {
         const rail = createLnurlcashRail(
-          { mints: [`127.0.0.1:${slow.port}`], timeoutMs: 50 },
+          { mints: [`127.0.0.1:${slow.port}`], timeoutMs: 50, onNoteReceived: () => {} },
           memoryStorage(),
         )
         const result = await rail.verify(makeReq({ 'x-lnurlcash': fundedNote(slow, 21_000) }), { sats: 10 })

@@ -6,7 +6,7 @@ export async function smoke() {
     adapter: 'web-standard', storage: memoryStorage(), backend,
     rootKey: '1234567890abcdef'.repeat(4), invoiceMaxAgeMs: 0,
     upstream: 'https://fixture.invalid', strictPricing: true,
-    lnurlcash: { mints: ['mint.example.com'] },
+    lnurlcash: { mints: ['mint.example.com'], onNoteReceived: () => {} },
     discovery: true, receipts: true, resolvePrice: ({ price }) => price,
     pricing: { '/read': { default: 1, premium: 21 } },
   })

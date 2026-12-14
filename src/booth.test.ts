@@ -1,10 +1,13 @@
 // src/booth.test.ts
 import { describe, it, expect, vi } from 'vitest'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Booth } from './booth.js'
 import { memoryStorage } from './storage/memory.js'
 import { sqliteStorage } from './storage/sqlite.js'
-import type { LightningBackend, CreditTier } from './types.js'
+import type { LightningBackend, CreditTier, XCashuConfig, LnurlcashRailConfig } from './types.js'
 import type { WebStandardHandler } from './adapters/web-standard.js'
 
 const ROOT_KEY = 'a'.repeat(64)
@@ -168,6 +171,36 @@ describe('Booth', () => {
         fetchSpy.mockRestore()
         booth.close()
       }
+    })
+  })
+
+  describe('payment callback validation', () => {
+    it('refuses xcashu without onProofsReceived before opening storage', () => {
+      const dbPath = join(tmpdir(), `toll-booth-xcashu-${randomBytes(8).toString('hex')}.db`)
+      expect(() => new Booth({
+        adapter: 'web-standard',
+        xcashu: { mints: ['https://mint.example.com'] } as unknown as XCashuConfig,
+        pricing: {},
+        upstream: 'http://localhost',
+        rootKey: 'a'.repeat(64),
+        dbPath,
+        getClientIp: () => '127.0.0.1',
+      })).toThrow(/onProofsReceived/)
+      expect(existsSync(dbPath)).toBe(false)
+    })
+
+    it('refuses lnurlcash without onNoteReceived before opening storage', () => {
+      const dbPath = join(tmpdir(), `toll-booth-lnurlcash-${randomBytes(8).toString('hex')}.db`)
+      expect(() => new Booth({
+        adapter: 'web-standard',
+        lnurlcash: { mints: ['mint.example.com'] } as unknown as LnurlcashRailConfig,
+        pricing: {},
+        upstream: 'http://localhost',
+        rootKey: 'a'.repeat(64),
+        dbPath,
+        getClientIp: () => '127.0.0.1',
+      })).toThrow(/onNoteReceived/)
+      expect(existsSync(dbPath)).toBe(false)
     })
   })
 
@@ -891,7 +924,7 @@ describe('Booth', () => {
         upstream: 'http://localhost',
         rootKey: ROOT_KEY,
         storage: memoryStorage(),
-        lnurlcash: { mints: ['mint.example.com'] },
+        lnurlcash: { mints: ['mint.example.com'], onNoteReceived: () => {} },
         getClientIp: () => '127.0.0.1',
       })
 

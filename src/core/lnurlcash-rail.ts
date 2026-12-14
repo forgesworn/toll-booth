@@ -115,6 +115,11 @@ function toHost(mint: string): string {
 }
 
 export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: StorageBackend): PaymentRail {
+  // A rotated note's replacement secret exists only in memory. Without the
+  // callback every note taken would be lost once the request ends.
+  if (typeof config.onNoteReceived !== 'function') {
+    throw new Error('lnurlcash requires onNoteReceived to keep the received notes')
+  }
   const unit = config.unit ?? 'sat'
   const hosts = config.mints.map(toHost)
   const accepted = new Set(hosts)
@@ -176,7 +181,6 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
       // Fire-and-forget: hand the operator a note this booth now owns.
       // Callback errors never block the payment flow, but the operator must see them.
       const handOver = (k1: string, amountMsat: number, certificate?: string): void => {
-        if (!config.onNoteReceived) return
         const lost = (error: unknown) => console.error(
           `[toll-booth] lnurlcash: onNoteReceived failed for a note from ${serverOf(noteUrl)}; `
           + `the replacement note may be lost (${errorName(error)})`)
@@ -259,9 +263,8 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
         // The note was rotated but the ledger write failed: log it and rethrow,
         // so the payer gets a server error rather than a fresh offer.
         if (crediting) {
-          const note = config.onNoteReceived ? 'the replacement went to onNoteReceived' : 'no onNoteReceived is set, so the replacement note is lost'
           console.error(`[toll-booth] lnurlcash: a note from ${serverOf(noteUrl)} was rotated but could not be credited; `
-            + `${note} (${errorName(error)})`)
+            + `the replacement went to onNoteReceived (${errorName(error)})`)
           throw error
         }
         // Mint unreachable, note already spent, note unknown, or an

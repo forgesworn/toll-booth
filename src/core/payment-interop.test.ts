@@ -19,7 +19,7 @@ const decode = (s: string) => JSON.parse(Buffer.from(s, 'base64').toString())
 describe('interoperability', () => {
   it('offers a NUT-18 request readable by cashu-ts', async () => {
     const mints = ['https://mint.test']
-    const offer = await createXCashuRail({ mints }).challenge('/data', price)
+    const offer = await createXCashuRail({ mints, onProofsReceived: () => {} }).challenge('/data', price)
     const request = decodePaymentRequest(offer.headers['X-Cashu'])
     expect(request.amount?.toNumber()).toBe(10)
     expect(request.mints).toEqual(mints)
@@ -72,7 +72,7 @@ describe('interoperability', () => {
 
 it('supports the old JSON offer only by explicit request', async () => {
   const mints = ['https://mint.test']
-  const offer = await createXCashuRail({ mints, legacyJson: true }).challenge('/data', price)
+  const offer = await createXCashuRail({ mints, legacyJson: true, onProofsReceived: () => {} }).challenge('/data', price)
   expect(decode(offer.headers['X-Cashu'].slice(5))).toEqual({ m: mints, a: 10, u: 'sat' })
 })
 

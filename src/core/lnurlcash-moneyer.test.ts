@@ -221,7 +221,7 @@ describe('the certificate an older mint gives on rotate', () => {
     expect((await first.verify(req(bought.url), { sats: 10 })).authenticated).toBe(true)
     expect(new URL(held!.url).searchParams.get('sig')).toMatch(/^[0-9a-f]{130}$/)
 
-    const strict = createLnurlcashRail({ mints: [m.host], requireSignature: true }, memoryStorage())
+    const strict = createLnurlcashRail({ mints: [m.host], requireSignature: true, onNoteReceived: () => {} }, memoryStorage())
     expect((await strict.verify(req(held!.url), { sats: 10 })).authenticated).toBe(true)
   })
 })

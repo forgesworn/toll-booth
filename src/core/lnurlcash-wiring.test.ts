@@ -40,7 +40,7 @@ describe('lnurlcash rail wiring', () => {
       pricing: { '/route': 10 },
       upstream: 'http://localhost:8002',
       rootKey: ROOT_KEY,
-      rails: [createLnurlcashRail({ mints: [`127.0.0.1:${mint.port}`] }, storage)],
+      rails: [createLnurlcashRail({ mints: [`127.0.0.1:${mint.port}`], onNoteReceived: () => {} }, storage)],
       ...overrides,
     }
     return { engine: createTollBooth(config), storage }

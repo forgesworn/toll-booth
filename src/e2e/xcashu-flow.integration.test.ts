@@ -80,6 +80,7 @@ describe('xcashu rail — header checks (no mint required)', () => {
       xcashu: {
         mints: ['https://mint.minibits.cash'],
         unit: 'sat',
+        onProofsReceived: () => {},
       },
       pricing: { '/api/data': 10 },
       upstream: 'http://localhost:1', // not used in these tests
@@ -142,6 +143,7 @@ describe('xcashu rail — header checks (no mint required)', () => {
       xcashu: {
         mints: ['https://mint.minibits.cash'],
         unit: 'sat',
+        onProofsReceived: () => {},
       },
       pricing: { '/api/data': 10 },
       upstream: 'http://localhost:1',
@@ -188,6 +190,7 @@ describe.skipIf(!RUN_INTEGRATION)('xcashu full payment flow (requires Nutshell m
       xcashu: {
         mints: [MINT_URL],
         unit: 'sat',
+        onProofsReceived: () => {},
       },
       pricing: { '/api/data': 5 },
       upstream: 'http://localhost:1', // not used — tests don't proxy
@@ -287,6 +290,7 @@ describe.skipIf(!RUN_INTEGRATION)('xcashu full payment flow (requires Nutshell m
       xcashu: {
         mints: ['https://other.mint'],
         unit: 'sat',
+        onProofsReceived: () => {},
       },
       pricing: { '/api/data': 5 },
       upstream: 'http://localhost:1',

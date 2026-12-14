@@ -47,7 +47,7 @@ describe('Booth with IETF Payment rail', () => {
       upstream: 'http://localhost:8080',
       storage: memoryStorage(),
       ietfPayment: { realm: 'api.example.com' },
-      xcashu: { mints: ['https://mint.example.com'] },
+      xcashu: { mints: ['https://mint.example.com'], onProofsReceived: () => {} },
     })).toThrow('IETF Payment rail requires a Lightning backend')
   })
 

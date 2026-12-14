@@ -11,9 +11,10 @@ When upgrading from 6.7.1, update buyers first. [402-mcp 4.6.0](https://github.c
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const received = [] // Persist these in production: the swapped proofs are the payment.
 const booth = new Booth({
   adapter: 'web-standard', storage: memoryStorage(),
-  xcashu: { mints: ['https://mint.example.org'], unit: 'sat' },
+  xcashu: { mints: ['https://mint.example.org'], unit: 'sat', onProofsReceived: proofs => { received.push(...proofs) } },
   pricing: { '/forecast': 10 }, upstream: 'http://localhost:8080'
 })
 try {
@@ -24,6 +25,6 @@ try {
 }
 ```
 
-Expect `402 true`. This fixture never submits proofs. For real traffic configure trusted mint URLs and use `onProofsReceived` to secure the swapped proofs. Check the unit of every price. A USD-denominated mint needs a USD price in cents. Test mint outages and duplicate spends with test funds.
+Expect `402 true`. This fixture never submits proofs. For real traffic configure trusted mint URLs and make `onProofsReceived` store the swapped proofs durably; they are the only copy of the payment. Check the unit of every price. A USD-denominated mint needs a USD price in cents. Test mint outages and duplicate spends with test funds.
 
 Compare [Cashu redemption](cashu.md) if the buyer needs an L402 credential.

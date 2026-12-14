@@ -129,8 +129,10 @@ const booth = new Booth({
   xcashu: {
     mints: ['https://mint.minibits.cash'],
     unit: 'sat',
-    onProofsReceived: (proofs) => {
-      console.log(`Received ${proofs.reduce((s, p) => s + p.amount, 0)} sats via xcashu`)
+    // Required: the swapped proofs are the payment. saveProofs stands for your own durable store.
+    onProofsReceived: (proofs, mintUrl, amount) => {
+      saveProofs(mintUrl, proofs)
+      console.log(`Received ${amount} sats via xcashu`)
     },
   },
   pricing: { '/api': 10 },
@@ -153,7 +155,8 @@ import { HTTPFacilitatorClient } from '@x402/core/server'
 const booth = new Booth({
   adapter: 'express',
   backend: phoenixdBackend({ url: process.env.PHOENIXD_URL!, password: process.env.PHOENIXD_PASSWORD! }),
-  xcashu: { mints: ['https://mint.minibits.cash'] },
+  // saveProofs stands for your own durable store, as in Recipe 5.
+  xcashu: { mints: ['https://mint.minibits.cash'], onProofsReceived: (proofs, mintUrl) => saveProofs(mintUrl, proofs) },
   x402: {
     receiverAddress: process.env.RECEIVER_ADDRESS!,  // EVM address for USDC
     network: 'base',

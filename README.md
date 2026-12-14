@@ -304,6 +304,8 @@ const booth = new Booth({
   xcashu: {
     mints: ['https://mint.minibits.cash'],
     unit: 'sat',
+    // Required: the swapped proofs are the payment. saveProofs stands for your own durable store.
+    onProofsReceived: (proofs, mintUrl) => saveProofs(mintUrl, proofs),
   },
   pricing: { '/api/resource': 10 },
   upstream: 'http://localhost:3000',
@@ -329,7 +331,7 @@ const booth = new Booth({
   adapter: 'web-standard',
   lnurlcash: {
     mints: ['mint.example.com'],
-    // Optional: sweep every note you take straight onto your own node.
+    // Required: the rotated note is the only copy of the payment. This sweeps it onto your own node.
     onNoteReceived: async note => {
       await meltNoteToLightning({
         noteUrl: note.url,

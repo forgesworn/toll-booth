@@ -15,9 +15,15 @@ describe('xcashu-rail', () => {
   const config = {
     mints: ['https://mint.example.com'],
     unit: 'sat' as const,
+    onProofsReceived: () => {},
   }
 
   describe('type and flags', () => {
+    it('requires onProofsReceived, which receives the only copy of the swapped proofs', () => {
+      expect(() => createXCashuRail({ mints: config.mints } as Parameters<typeof createXCashuRail>[0]))
+        .toThrow(/onProofsReceived/)
+    })
+
     it('has type xcashu', () => {
       const rail = createXCashuRail(config)
       expect(rail.type).toBe('xcashu')
@@ -131,6 +137,7 @@ describe('xcashu-rail verify (mocked)', () => {
   const config = {
     mints: ['https://mint.example.com'],
     unit: 'sat' as const,
+    onProofsReceived: () => {},
   }
 
   let mockGetTokenMetadata: ReturnType<typeof vi.fn>

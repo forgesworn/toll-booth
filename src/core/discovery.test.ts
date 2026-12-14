@@ -12,7 +12,7 @@ const config = {
 const req = { method: 'GET', headers: {}, ip: '127.0.0.1', path: '/infer' }
 
 it('lists eligible rails per tier and accepted mint hosts without issuing a challenge', async () => {
-  const rail = createLnurlcashRail({ mints: ['https://mint.example.org/private?token=secret'] }, config.storage)
+  const rail = createLnurlcashRail({ mints: ['https://mint.example.org/private?token=secret'], onNoteReceived: () => {} }, config.storage)
   const challenge = vi.spyOn(rail, 'challenge')
   const creditTiers = [{ amountSats: 100, creditSats: 110, label: 'bulk' }]
   const engine = createTollBooth({ ...config, creditTiers, rails: [rail], discovery: true, receipts: true,
@@ -39,7 +39,7 @@ it('leaves routes alone by default and refuses accidental collisions', async () 
 })
 
 it('quotes the same dynamic price to HEAD and the mint and rejects invalid prices before verification', async () => {
-  const rail = createLnurlcashRail({ mints: ['mint.example.org'] }, config.storage)
+  const rail = createLnurlcashRail({ mints: ['mint.example.org'], onNoteReceived: () => {} }, config.storage)
   const verify = vi.spyOn(rail, 'verify')
   const engine = createTollBooth({ ...config, rails: [rail],
     resolvePrice: ({ price, tier, headers }) => tier === 'large' ? price.sats! * Number(headers.get('x-units')) : price })
@@ -69,7 +69,7 @@ it('round trips route and operation metadata without overwriting existing respon
 })
 
 it('serves an opt-in public OpenAPI document without invoices or private route data', async () => {
-  const rail = createLnurlcashRail({ mints: ['mint.example.org'] }, config.storage)
+  const rail = createLnurlcashRail({ mints: ['mint.example.org'], onNoteReceived: () => {} }, config.storage)
   const challenge = vi.spyOn(rail, 'challenge')
   const openApi = { openapi: '3.1.0', paths: { '/infer': { get: {}, head: {} } } }
   const engine = createTollBooth({ ...config, openApi, rails: [rail] })
