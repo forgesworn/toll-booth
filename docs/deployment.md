@@ -153,7 +153,7 @@ const booth = new Booth({
   },
   pricing: { '/api/resource': 5 },
   upstream: 'https://your-api.example.com',
-  storage: memoryStorage(), // Workers have no filesystem; use in-memory
+  storage: memoryStorage(), // per isolate and lost on restart; see the limitations below
 })
 
 export default {
@@ -203,7 +203,7 @@ Deno.serve({ port: 3000 }, async (req: Request) => {
 })
 ```
 
-Deno Deploy can reach an external LND node over HTTPS. Use `memoryStorage()` or implement a custom backend for persistence.
+Deno Deploy can reach an external LND node over HTTPS. Storage needs the same care as on Workers: `memoryStorage()` is per instance and lost on restart, and a custom backend must be synchronous (see [Horizontal scaling](#horizontal-scaling)).
 
 ---
 
@@ -342,13 +342,13 @@ Verifying a macaroon needs only the `rootKey`, but accepting a payment does not.
 
 ### What is stateful
 
-**Settlements and credit balances.** A paid L402 credential is credited the first time the storage sees its payment hash. Storage that has not seen it credits it again.
+**Settlements and credit balances.** Credit for a paid L402 credential is recorded in storage, so every instance must read the same record.
 
 **Payment challenges and sessions.** IETF Payment charges and session deposits are accepted only by the storage that recorded the challenge. Sessions, their balances and their refunds live in the same storage.
 
 **Invoice records and Cashu claims** serve status polling, Cashu redemption and crash recovery, so those requests must reach the storage that created the invoice.
 
-**Per-instance memory.** The free-tier allowance and usage stats are held in memory, so each instance keeps its own.
+**Per-instance memory.** The free-tier allowance is held in memory, so each instance keeps its own. Usage stats are too, unless `persistStats` stores them.
 
 ### Scaling strategies
 
