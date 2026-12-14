@@ -106,11 +106,11 @@ export interface XCashuConfig {
   /** Currency unit, default 'sat' */
   unit?: Currency
   /**
-   * Called after successful token swap with the server-side proofs.
-   * Fire-and-forget — the rail does NOT await this callback.
-   * Use for melting, persisting, or forwarding received ecash.
+   * Required. Called after each successful token swap with the server-side
+   * proofs, which are the only copy of the payment: persist, melt or forward
+   * them. The rail does not await it; a thrown error or rejection is logged.
    */
-  onProofsReceived?: (proofs: Proof[], mintUrl: string, amount: number) => void | Promise<void>
+  onProofsReceived: (proofs: Proof[], mintUrl: string, amount: number) => void | Promise<void>
 }
 
 /**

@@ -1,5 +1,19 @@
 # Migration Guide
 
+## v6 to v7
+
+**Breaking change:** `xcashu.onProofsReceived` is required.
+
+### Why
+
+After the mint swap, the proofs the xcashu rail receives are the only copy of the payment. Without the callback they were not kept anywhere once the request ended.
+
+### What to change
+
+Pass `onProofsReceived(proofs, mintUrl, amount)` and store the proofs durably, or melt or forward them. `Booth` and `createXCashuRail()` now throw at construction without it. The rail still does not await the callback, but a thrown error or rejected promise is now logged, without the proofs.
+
+---
+
 ## v5 to v6
 
 **Breaking change:** the payer-side NWC flow was removed. NWC is now only the operator's own Lightning backend, built on `@forgesworn/nwc-kit`.

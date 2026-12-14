@@ -13,6 +13,12 @@ function errorName(error: unknown): string {
 }
 
 export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend): PaymentRail {
+  // After the swap the proofs exist only in memory. Without the callback every
+  // payment would be discarded once the request ends.
+  if (typeof config.onProofsReceived !== 'function') {
+    throw new Error('xcashu requires onProofsReceived to keep the received proofs')
+  }
+  const onProofsReceived = config.onProofsReceived
   const unit: Currency = config.unit ?? 'sat'
   const mintUrls = config.mints
   const quote = (price: PriceInfo) => unit === 'usd' ? price.usd : price.sats
@@ -112,18 +118,16 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
 
       // Hand the proofs over first (fire-and-forget): they are the only copy of
       // the payment. A failure never blocks the request, but the operator must see it.
-      if (config.onProofsReceived) {
-        const lost = (error: unknown) => console.error(
-          `[toll-booth] xcashu: onProofsReceived failed for ${creditedAmount} ${unit} from ${tokenMint}; `
-          + `the received proofs may be lost (${errorName(error)})`)
-        try {
-          const cbResult = config.onProofsReceived(receivedProofs, tokenMint, creditedAmount)
-          if (cbResult && typeof (cbResult as Promise<void>).catch === 'function') {
-            (cbResult as Promise<void>).catch(lost)
-          }
-        } catch (error) {
-          lost(error)
+      const lost = (error: unknown) => console.error(
+        `[toll-booth] xcashu: onProofsReceived failed for ${creditedAmount} ${unit} from ${tokenMint}; `
+        + `the received proofs may be lost (${errorName(error)})`)
+      try {
+        const cbResult = onProofsReceived(receivedProofs, tokenMint, creditedAmount)
+        if (cbResult && typeof (cbResult as Promise<void>).catch === 'function') {
+          (cbResult as Promise<void>).catch(lost)
         }
+      } catch (error) {
+        lost(error)
       }
 
       // Generate payment ID and settlement secret

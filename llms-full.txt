@@ -181,7 +181,7 @@ At least one payment method is required. Multiple rails can be active simultaneo
 | Option | Type | Description |
 |--------|------|-------------|
 | `x402` | `X402RailConfig` | Prices use cents. The v2 offer uses atomic units and CAIP-2 network IDs. Use `x402Facilitator(client)` with an SDK facilitator. Set `publicOrigin` for absolute URLs and optionally `bazaar(path, method)` for discovery. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
-| `xcashu` | `XCashuConfig` | xcashu (NUT-18 CBOR offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs). Optional `unit` (default `'sat'`), `onProofsReceived` and `legacyJson` (default `false`). |
+| `xcashu` | `XCashuConfig` | xcashu (NUT-18 CBOR offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs) and `onProofsReceived(proofs, mintUrl, amount)`, which receives the swapped proofs: the only copy of the payment, so store them. Optional `unit` (default `'sat'`) and `legacyJson` (default `false`). |
 | `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
 | `ietfPayment` | `IETFPaymentConfig` | MPP Lightning charge using draft-httpauth-payment-01. Default `Authorization`. Set `header: 'Payment-Authorization'` for separate app credentials. `forwardBearer: true` also passes the app Bearer token to the configured proxy upstream in this mode. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
 | `ietfSession` | `SessionConfig` | toll-booth session extension for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
@@ -518,9 +518,10 @@ When upgrading from 6.7.1, update buyers first. [402-mcp 4.6.0](https://github.c
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const received = [] // Persist these in production: the swapped proofs are the payment.
 const booth = new Booth({
   adapter: 'web-standard', storage: memoryStorage(),
-  xcashu: { mints: ['https://mint.example.org'], unit: 'sat' },
+  xcashu: { mints: ['https://mint.example.org'], unit: 'sat', onProofsReceived: proofs => { received.push(...proofs) } },
   pricing: { '/forecast': 10 }, upstream: 'http://localhost:8080'
 })
 try {
@@ -531,7 +532,7 @@ try {
 }
 ```
 
-Expect `402 true`. This fixture never submits proofs. For real traffic configure trusted mint URLs and use `onProofsReceived` to secure the swapped proofs. Check the unit of every price. A USD-denominated mint needs a USD price in cents. Test mint outages and duplicate spends with test funds.
+Expect `402 true`. This fixture never submits proofs. For real traffic configure trusted mint URLs and make `onProofsReceived` store the swapped proofs durably; they are the only copy of the payment. Check the unit of every price. A USD-denominated mint needs a USD price in cents. Test mint outages and duplicate spends with test funds.
 
 Compare [Cashu redemption](https://forgesworn.github.io/toll-booth/payments/cashu.md) if the buyer needs an L402 credential.
 

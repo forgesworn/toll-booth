@@ -304,6 +304,8 @@ const booth = new Booth({
   xcashu: {
     mints: ['https://mint.minibits.cash'],
     unit: 'sat',
+    // Required: the swapped proofs are the payment. saveProofs stands for your own durable store.
+    onProofsReceived: (proofs, mintUrl) => saveProofs(mintUrl, proofs),
   },
   pricing: { '/api/resource': 10 },
   upstream: 'http://localhost:3000',
