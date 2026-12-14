@@ -577,6 +577,20 @@ describe('IETF Session Rail', () => {
         expect((await rail.verify(auth)).authenticated).toBe(false)
       })
 
+      it('still closes a session with a challenge this storage did not issue', async () => {
+        const rail = createRail()
+        const { result } = await openSession(rail)
+        const sessionToken = result.responseHeaders!['X-Session-Token']
+        const { challenge } = await issue(otherRail(), 200)
+        const closed = await rail.verify(makeRequest(encodeCredential({
+          challenge,
+          payload: { action: 'close', sessionToken } satisfies SessionClosePayload,
+        })))
+
+        expect(closed.authenticated).toBe(true)
+        expect(closed.responseHeaders?.['X-Session-Closed']).toBe('true')
+      })
+
       it('requires storage that records payment challenges', () => {
         const { paymentChallenges: _unused, ...withoutChallenges } = memoryStorage()
         expect(() => createIETFSessionRail({
@@ -943,6 +957,8 @@ describe('IETF Session Rail', () => {
         expires: pastExpires,
       }
       const id = computeChallengeId(HMAC_SECRET, params)
+      // Record it, so expiry is the only reason left to refuse it.
+      storage.paymentChallenges!.put(id, sessionRequest.deposit.paymentHash, Date.now() + 60_000)
 
       const credential: IETFCredential = {
         challenge: {
