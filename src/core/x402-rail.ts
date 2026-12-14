@@ -108,6 +108,8 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
       const cents = price?.usd
       if (!cents || !Number.isSafeInteger(cents) || cents < 1) return FAIL
       let lock: string | undefined
+      // Set once the facilitator reports success, which it does only after settling.
+      let settledTx: string | undefined
       try {
         const encoded = req.headers['payment-signature']
         const terms = offer(req.path, cents, req.method)
@@ -127,6 +129,7 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
         const result = await facilitator.verify(payment, requirements)
         if (result.valid !== true || typeof result.txHash !== 'string' || !/^[A-Za-z0-9:_.-]{8,256}$/.test(result.txHash)
           || !Number.isSafeInteger(result.amount) || result.amount < cents) return FAIL
+        settledTx = result.txHash
         const tx = payment.wire ? result.txHash.toLowerCase() : result.txHash
         if (payment.wire && (result.amount !== cents || !HASH.test(tx)
           || result.sender.toLowerCase() !== payment.sender.toLowerCase() || storage?.isSettled(tx)
@@ -147,7 +150,15 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
             success: true, transaction: tx, network, payer: result.sender, amount: requirements.amount,
           }), 'Cache-Control': 'private, no-store' } }),
         }
-      } catch {
+      } catch (error) {
+        // A failure after settlement leaves a payment on-chain that this booth
+        // did not credit. Log the hash (public, validated above) and rethrow:
+        // a server error, not a fresh offer that would invite the client to pay again.
+        if (settledTx) {
+          const name = error instanceof Error ? error.constructor.name : typeof error
+          console.error(`[toll-booth] x402: transaction ${settledTx} settled but could not be credited (${name})`)
+          throw error
+        }
         return FAIL
       } finally {
         if (lock) pending.delete(lock)

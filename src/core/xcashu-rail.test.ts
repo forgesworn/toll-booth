@@ -268,8 +268,9 @@ describe('xcashu-rail verify (mocked)', () => {
     expect(onProofsReceived).not.toHaveBeenCalled()
   })
 
-  it('does not block verify if onProofsReceived throws', async () => {
+  it('does not block verify if onProofsReceived throws, but logs it', async () => {
     const onProofsReceived = vi.fn().mockImplementation(() => { throw new Error('callback exploded') })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { createXCashuRail } = await import('./xcashu-rail.js')
     const rail = createXCashuRail({ ...config, onProofsReceived })
@@ -277,10 +278,14 @@ describe('xcashu-rail verify (mocked)', () => {
 
     expect(result.authenticated).toBe(true)
     expect(onProofsReceived).toHaveBeenCalled()
+    expect(error).toHaveBeenCalledOnce()
+    expect(String(error.mock.calls[0][0])).toMatch(/onProofsReceived failed for 10 sat/)
+    error.mockRestore()
   })
 
-  it('does not block verify if onProofsReceived returns rejected promise', async () => {
+  it('does not block verify if onProofsReceived returns rejected promise, but logs it', async () => {
     const onProofsReceived = vi.fn().mockRejectedValue(new Error('async callback exploded'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { createXCashuRail } = await import('./xcashu-rail.js')
     const rail = createXCashuRail({ ...config, onProofsReceived })
@@ -288,5 +293,34 @@ describe('xcashu-rail verify (mocked)', () => {
 
     expect(result.authenticated).toBe(true)
     expect(onProofsReceived).toHaveBeenCalled()
+    await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
+    expect(String(error.mock.calls[0][0])).toMatch(/onProofsReceived failed for 10 sat/)
+    error.mockRestore()
+  })
+
+  it('logs, without proof material, and rethrows when crediting fails after the swap', async () => {
+    const secret = 'proof-secret-must-not-be-logged'
+    const proofs = [{ amount: 10, id: 'key1', C: 'sig1', secret }]
+    MockWallet.mockImplementation(function (this: any) {
+      Object.assign(this, { loadMint: vi.fn().mockResolvedValue(undefined), receive: vi.fn().mockResolvedValue(proofs) })
+    })
+    const storage = {
+      isSettled: vi.fn().mockReturnValue(false),
+      settleWithCredit: vi.fn().mockImplementation(() => { throw new Error('disk I/O error') }),
+    } as any
+    const onProofsReceived = vi.fn()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const { createXCashuRail } = await import('./xcashu-rail.js')
+    const rail = createXCashuRail({ ...config, onProofsReceived }, storage)
+    await expect(rail.verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }))).rejects.toThrow('disk I/O error')
+
+    expect(onProofsReceived).toHaveBeenCalledWith(proofs, 'https://mint.example.com', 10)
+    expect(error).toHaveBeenCalledOnce()
+    const logged = error.mock.calls.flat().map(String).join(' ')
+    expect(logged).toMatch(/received 10 sat .* but could not credit it/)
+    expect(logged).not.toContain(secret)
+    expect(logged).not.toContain('sig1')
+    error.mockRestore()
   })
 })
