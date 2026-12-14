@@ -532,6 +532,73 @@ describe('IETF Session Rail', () => {
       expect(topupResult.creditBalance).toBe(700)
     })
 
+    describe('challenge binding', () => {
+      // Same HMAC secret and Lightning node, separate storage: an instance
+      // that does not share storage with the one that issued the challenge.
+      function otherRail() {
+        return createIETFSessionRail({
+          hmacSecret: HMAC_SECRET, realm: REALM, backend, storage: memoryStorage(), session: sessionConfig,
+        })
+      }
+
+      async function issue(rail: ReturnType<typeof createRail>, sats: number) {
+        const wwwAuth = (await rail.challenge('/api/test', { sats })).headers['WWW-Authenticate']
+        const field = (name: string) => wwwAuth.match(new RegExp(`${name}="([^"]+)"`))![1]
+        const request = field('request')
+        const sessionRequest: SessionChallengeRequest = JSON.parse(Buffer.from(request, 'base64url').toString())
+        return {
+          challenge: { id: field('id'), realm: REALM, method: 'lightning', intent: 'session', request, expires: field('expires') },
+          preimage: invoiceMap.get(sessionRequest.deposit.paymentHash)!.preimage,
+        }
+      }
+
+      it('refuses to open a session from a challenge this storage did not issue', async () => {
+        const issuer = createRail()
+        const { challenge, preimage } = await issue(issuer, 500)
+        const auth = makeRequest(encodeCredential({
+          challenge,
+          payload: { action: 'open', preimage, returnInvoice: AMOUNTLESS_INVOICE } satisfies SessionOpenPayload,
+        }))
+
+        expect((await otherRail().verify(auth)).authenticated).toBe(false)
+        expect((await issuer.verify(auth)).authenticated).toBe(true)
+      })
+
+      it('refuses a top-up from a challenge this storage did not issue', async () => {
+        const rail = createRail()
+        const { result } = await openSession(rail)
+        const sessionToken = result.responseHeaders!['X-Session-Token']
+        const { challenge, preimage } = await issue(otherRail(), 200)
+        const auth = makeRequest(encodeCredential({
+          challenge,
+          payload: { action: 'topup', sessionToken, preimage } satisfies SessionTopUpPayload,
+        }))
+
+        expect((await rail.verify(auth)).authenticated).toBe(false)
+      })
+
+      it('still closes a session with a challenge this storage did not issue', async () => {
+        const rail = createRail()
+        const { result } = await openSession(rail)
+        const sessionToken = result.responseHeaders!['X-Session-Token']
+        const { challenge } = await issue(otherRail(), 200)
+        const closed = await rail.verify(makeRequest(encodeCredential({
+          challenge,
+          payload: { action: 'close', sessionToken } satisfies SessionClosePayload,
+        })))
+
+        expect(closed.authenticated).toBe(true)
+        expect(closed.responseHeaders?.['X-Session-Closed']).toBe('true')
+      })
+
+      it('requires storage that records payment challenges', () => {
+        const { paymentChallenges: _unused, ...withoutChallenges } = memoryStorage()
+        expect(() => createIETFSessionRail({
+          hmacSecret: HMAC_SECRET, realm: REALM, backend, storage: withoutChallenges, session: sessionConfig,
+        })).toThrow(/paymentChallenges/)
+      })
+    })
+
     it('rejects a replayed top-up (same challenge + preimage)', async () => {
       const rail = createRail()
       const { result } = await openSession(rail)
@@ -890,6 +957,8 @@ describe('IETF Session Rail', () => {
         expires: pastExpires,
       }
       const id = computeChallengeId(HMAC_SECRET, params)
+      // Record it, so expiry is the only reason left to refuse it.
+      storage.paymentChallenges!.put(id, sessionRequest.deposit.paymentHash, Date.now() + 60_000)
 
       const credential: IETFCredential = {
         challenge: {

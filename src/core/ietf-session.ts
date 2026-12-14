@@ -144,6 +144,10 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
   if (!backend.sendPayment) {
     throw new Error('Session intent requires a Lightning backend that supports sendPayment() for refunds')
   }
+  // A deposit counts only against a challenge recorded in this storage, so a
+  // payment funds a session only where its challenge was issued.
+  const challenges = storage.paymentChallenges
+  if (!challenges) throw new Error('Session intent requires storage.paymentChallenges')
   const label = config.serviceName ?? 'toll-booth'
   const maxDurationMs = config.session.maxSessionDurationMs ?? DEFAULT_MAX_DURATION_MS
   const maxDepositSats = config.session.maxDepositSats ?? DEFAULT_MAX_DEPOSIT_SATS
@@ -304,6 +308,7 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
       }
 
       const id = computeChallengeId(hmacSecret, challengeParams)
+      challenges.put(id, invoice.paymentHash, Date.parse(expires))
 
       return {
         headers: {
@@ -403,6 +408,11 @@ export function createIETFSessionRail(config: IETFSessionRailConfig): PaymentRai
 
       const paymentHash = sessionRequest.deposit?.paymentHash
       if (!paymentHash || !/^[0-9a-f]{64}$/i.test(paymentHash)) {
+        return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
+      }
+
+      // Only a challenge this storage issued can fund an open or a top-up.
+      if ((payload.action === 'open' || payload.action === 'topup') && challenges.get(challenge.id) !== paymentHash) {
         return { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
       }
 

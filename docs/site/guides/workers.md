@@ -26,6 +26,6 @@ Ask for `/forecast` and expect a 402, then inspect `/.well-known/toll-booth`. Th
 
 ## Before production
 
-Workers can serve successive calls from different isolates. A memory ledger can disappear between requests. Use a durable, consistent implementation of the storage contract and provision the same random root key securely across instances. The default Node SQLite driver targets Node hosts. Check your specific runtime, bundle and storage with a complete payment and restart test.
+Workers can serve successive calls from different isolates. A memory ledger can disappear between requests. Use a durable, consistent implementation of the storage contract and provision the same random root key securely across instances. The contract is synchronous, so an asynchronous store such as KV cannot back it. The default Node SQLite driver targets Node hosts. Check your specific runtime, bundle and storage with a complete payment and restart test.
 
 If accepting notes, implement secure replacement custody before lifting the fixture's note rejection. If adding Lightning, mount invoice creation and status handlers and test them through the deployed router.
