@@ -1,3 +1,11 @@
+## 6.8.1 (2026-12-14)
+
+### Bug Fixes
+
+- accept session deposits only where their challenge was issued (#151)
+
+
+
 ## 6.8.0 (2026-12-13)
 
 ### Features
