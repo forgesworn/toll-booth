@@ -7,6 +7,11 @@ import type { StorageBackend } from '../storage/interface.js'
 
 const FAIL: RailVerifyResult = { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
 
+/** Name the failure without its message, which may quote the proofs. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error
+}
+
 export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend): PaymentRail {
   const unit: Currency = config.unit ?? 'sat'
   const mintUrls = config.mints
@@ -105,15 +110,19 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
         return FAIL
       }
 
-      // Fire onProofsReceived callback (non-blocking, fire-and-forget)
+      // Hand the proofs over first (fire-and-forget): they are the only copy of
+      // the payment. A failure never blocks the request, but the operator must see it.
       if (config.onProofsReceived) {
+        const lost = (error: unknown) => console.error(
+          `[toll-booth] xcashu: onProofsReceived failed for ${creditedAmount} ${unit} from ${tokenMint}; `
+          + `the received proofs may be lost (${errorName(error)})`)
         try {
           const cbResult = config.onProofsReceived(receivedProofs, tokenMint, creditedAmount)
           if (cbResult && typeof (cbResult as Promise<void>).catch === 'function') {
-            (cbResult as Promise<void>).catch(() => {})
+            (cbResult as Promise<void>).catch(lost)
           }
-        } catch {
-          // Callback errors silently discarded — never block the payment flow
+        } catch (error) {
+          lost(error)
         }
       }
 
@@ -121,9 +130,18 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
       const paymentId = randomBytes(32).toString('hex')
       const settlementSecret = randomBytes(32).toString('hex')
 
-      // Settle credit if storage available
-      if (storage && !storage.isSettled(paymentId)) {
-        storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
+      // Settle credit if storage available. The payer's token is spent by now,
+      // so a failed write is logged and rethrown: a server error, not a fresh
+      // offer that would invite the client to pay again.
+      try {
+        if (storage && !storage.isSettled(paymentId)) {
+          storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
+        }
+      } catch (error) {
+        const proofs = config.onProofsReceived ? 'the proofs went to onProofsReceived' : 'no onProofsReceived is set, so the proofs are lost'
+        console.error(`[toll-booth] xcashu: received ${creditedAmount} ${unit} from ${tokenMint} but could not credit it; `
+          + `${proofs} (${errorName(error)})`)
+        throw error
       }
 
       return {

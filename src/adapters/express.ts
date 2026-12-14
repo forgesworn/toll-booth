@@ -166,13 +166,23 @@ export function createExpressMiddleware(
       const tier = (Array.isArray(rawTier) ? rawTier[0] : rawTier) as string | undefined
         ?? (typeof req.headers['x-toll-tier'] === 'string' ? req.headers['x-toll-tier'] : undefined)
 
-      const result = await engine.handle({
-        method: req.method,
-        path: canonicalPath,
-        headers,
-        ip,
-        tier,
-      })
+      let result: Awaited<ReturnType<TollBoothEngine['handle']>>
+      try {
+        result = await engine.handle({
+          method: req.method,
+          path: canonicalPath,
+          headers,
+          ip,
+          tier,
+        })
+      } catch (err) {
+        // A rail can fail after taking payment; it logs the details. Answer with
+        // a server error, never a fresh offer, and keep the message out of the log.
+        console.error('[toll-booth] Payment handling failed:', err instanceof Error ? err.constructor.name : typeof err)
+        setSensitiveHeaders(res)
+        res.status(500).json({ error: 'Payment could not be completed' })
+        return
+      }
 
       if (result.action === 'pass' || result.action === 'proxy') {
         // Proxy to upstream

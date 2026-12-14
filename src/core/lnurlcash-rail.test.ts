@@ -301,16 +301,21 @@ describe('lnurlcash-rail', () => {
       expect(again.authenticated).toBe(true)
     })
 
-    it('hands over a rotated note exactly once if the local credit write fails', async () => {
+    it('hands over a rotated note exactly once, logs and rethrows if the local credit write fails', async () => {
       const storage = memoryStorage()
-      storage.settleWithCredit = () => { throw new Error('storage unavailable') }
+      storage.settleWithCredit = () => { throw new Error('storage unavailable: secret-in-message') }
       const onNoteReceived = vi.fn()
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
       const rail = createLnurlcashRail({ ...config, onNoteReceived }, storage)
       const note = fundedNote(mint, 42_000)
-      const result = await rail.verify(makeReq({ 'x-lnurlcash': note }), { sats: 42 })
-      expect(result.authenticated).toBe(false)
+      await expect(rail.verify(makeReq({ 'x-lnurlcash': note }), { sats: 42 })).rejects.toThrow(/storage unavailable/)
       expect(onNoteReceived).toHaveBeenCalledOnce()
       expect(mint.state.noteState(onNoteReceived.mock.calls[0][0].k1)).toBe('outstanding')
+      const logged = error.mock.calls.flat().map(String).join(' ')
+      expect(logged).toMatch(/rotated but could not be credited; the replacement went to onNoteReceived/)
+      expect(logged).not.toContain('secret-in-message')
+      expect(logged).not.toContain(onNoteReceived.mock.calls[0][0].k1)
+      error.mockRestore()
     })
 
     it('does not fire on a failed settlement', async () => {
@@ -321,20 +326,30 @@ describe('lnurlcash-rail', () => {
       expect(onNoteReceived).not.toHaveBeenCalled()
     })
 
-    it('does not block the payment when the callback throws', async () => {
-      const onNoteReceived = vi.fn(() => { throw new Error('callback exploded') })
+    it('does not block the payment when the callback throws, but logs it', async () => {
+      const onNoteReceived = vi.fn(() => { throw new Error('callback exploded: secret-in-message') })
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
       const rail = createLnurlcashRail({ ...config, onNoteReceived }, memoryStorage())
       const result = await rail.verify(makeReq({ 'x-lnurlcash': fundedNote(mint, 21_000) }), { sats: 10 })
       expect(result.authenticated).toBe(true)
       expect(onNoteReceived).toHaveBeenCalledOnce()
+      expect(error).toHaveBeenCalledOnce()
+      expect(String(error.mock.calls[0][0])).toMatch(/onNoteReceived failed/)
+      expect(error.mock.calls.flat().map(String).join(' ')).not.toContain('secret-in-message')
+      error.mockRestore()
     })
 
-    it('does not block the payment when the callback rejects', async () => {
-      const onNoteReceived = vi.fn().mockRejectedValue(new Error('async callback exploded'))
+    it('does not block the payment when the callback rejects, but logs it', async () => {
+      const onNoteReceived = vi.fn().mockRejectedValue(new Error('async callback exploded: secret-in-message'))
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
       const rail = createLnurlcashRail({ ...config, onNoteReceived }, memoryStorage())
       const result = await rail.verify(makeReq({ 'x-lnurlcash': fundedNote(mint, 21_000) }), { sats: 10 })
       expect(result.authenticated).toBe(true)
       expect(onNoteReceived).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
+      expect(String(error.mock.calls[0][0])).toMatch(/onNoteReceived failed/)
+      expect(error.mock.calls.flat().map(String).join(' ')).not.toContain('secret-in-message')
+      error.mockRestore()
     })
   })
 

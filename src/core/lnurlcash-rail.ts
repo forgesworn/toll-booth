@@ -95,6 +95,11 @@ export function encodeLnurlcashRequest(amountSats: number, unit: 'sat', mints: s
  * down" from "that note was already spent". Off unless TOLL_BOOTH_DEBUG is
  * set: never logs the note URL or any secret, only the error class.
  */
+/** Name the failure without its message, which may quote the note. */
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error
+}
+
 function logSettlementFailure(error: unknown): void {
   if (!process.env.TOLL_BOOTH_DEBUG) return
   const name = error instanceof Error ? error.constructor.name : typeof error
@@ -169,8 +174,12 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
       if (requiredSats === undefined) return FAIL
 
       // Fire-and-forget: hand the operator a note this booth now owns.
+      // Callback errors never block the payment flow, but the operator must see them.
       const handOver = (k1: string, amountMsat: number, certificate?: string): void => {
         if (!config.onNoteReceived) return
+        const lost = (error: unknown) => console.error(
+          `[toll-booth] lnurlcash: onNoteReceived failed for a note from ${serverOf(noteUrl)}; `
+          + `the replacement note may be lost (${errorName(error)})`)
         try {
           const result = config.onNoteReceived({
             url: noteUrlWith(noteUrl, k1, amountMsat, certificate),
@@ -179,14 +188,16 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
             host: serverOf(noteUrl),
           })
           if (result && typeof (result as Promise<void>).catch === 'function') {
-            (result as Promise<void>).catch(() => {})
+            (result as Promise<void>).catch(lost)
           }
-        } catch {
-          // Callback errors never block the payment flow.
+        } catch (error) {
+          lost(error)
         }
       }
 
       let noteMsat: number | undefined
+      // Set while the ledger write runs: the payer's note is already spent then.
+      let crediting = false
       try {
         const k1 = requireK1(noteUrl)
 
@@ -229,9 +240,10 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
           const paymentId = hashK1(rotated.k1)
           const creditedSats = Math.floor(info.maxWithdrawable / 1000)
           if (creditedSats <= 0) return FAIL
-          if (storage && !storage.settleWithCredit(paymentId, creditedSats, randomBytes(32).toString('hex'), unit)) {
-            return FAIL
-          }
+          crediting = true
+          const credited = !storage || storage.settleWithCredit(paymentId, creditedSats, randomBytes(32).toString('hex'), unit)
+          crediting = false
+          if (!credited) return FAIL
 
           return {
             authenticated: true,
@@ -244,6 +256,14 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
           handOver(rotated.k1, info.maxWithdrawable, certificate)
         }
       } catch (error) {
+        // The note was rotated but the ledger write failed: log it and rethrow,
+        // so the payer gets a server error rather than a fresh offer.
+        if (crediting) {
+          const note = config.onNoteReceived ? 'the replacement went to onNoteReceived' : 'no onNoteReceived is set, so the replacement note is lost'
+          console.error(`[toll-booth] lnurlcash: a note from ${serverOf(noteUrl)} was rotated but could not be credited; `
+            + `${note} (${errorName(error)})`)
+          throw error
+        }
         // Mint unreachable, note already spent, note unknown, or an
         // ambiguous rotate. All of them fail closed: no access is granted.
         logSettlementFailure(error instanceof RotateError ? error.cause : error)

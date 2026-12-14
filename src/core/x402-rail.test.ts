@@ -243,6 +243,41 @@ describe('X402Rail', () => {
       expect(storage.isSettled(txHash)).toBe(true)
     })
 
+    it('logs the transaction and rethrows when crediting fails after settlement', async () => {
+      const storage = memoryStorage()
+      storage.settleWithCredit = () => { throw new Error('disk I/O error') }
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const rail = createX402Rail({
+        receiverAddress,
+        network: 'base',
+        facilitator: mockFacilitator(),
+        creditMode: true,
+        storage,
+      })
+
+      const payload = JSON.stringify({
+        signature: 'sig', sender: '0xs', amount: 500, network: 'base', nonce: 'n1',
+      })
+      await expect(rail.verify(makeRequest({ 'x-payment': payload }), { usd: 500 })).rejects.toThrow('disk I/O error')
+
+      expect(error).toHaveBeenCalledOnce()
+      expect(String(error.mock.calls[0][0])).toContain(`transaction ${txHash} settled but could not be credited`)
+      error.mockRestore()
+    })
+
+    it('stays quiet when the facilitator itself fails', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const facilitator: X402Facilitator = { verify: vi.fn().mockRejectedValue(new Error('network down')) }
+      const rail = createX402Rail({ receiverAddress, network: 'base', facilitator, creditMode: true, storage: memoryStorage() })
+
+      const payload = JSON.stringify({
+        signature: 'sig', sender: '0xs', amount: 500, network: 'base', nonce: 'n1',
+      })
+      expect((await rail.verify(makeRequest({ 'x-payment': payload }), { usd: 500 })).authenticated).toBe(false)
+      expect(error).not.toHaveBeenCalled()
+      error.mockRestore()
+    })
+
     it('credit mode without storage still returns creditBalance from facilitator', async () => {
       const rail = createX402Rail({
         receiverAddress,
@@ -502,6 +537,21 @@ describe('X402Rail empty txHash (reusable payment)', () => {
       expect(result.authenticated).toBe(false)
     })
   }
+
+  it('ends the request in an error, not a new offer, when crediting fails after settlement', async () => {
+    const { createTollBooth } = await import('./toll-booth.js')
+    const storage = memoryStorage()
+    storage.settle = () => { throw new Error('disk I/O error') }
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const rail = createX402Rail({ receiverAddress, network: 'base', facilitator: mockFacilitator(), storage })
+    const engine = createTollBooth({
+      storage, pricing: { '/api/test': { usd: 500 } }, upstream: 'http://u.test', rootKey: 'a'.repeat(64), rails: [rail],
+    })
+
+    await expect(engine.handle(makeRequest({ 'payment-signature': encodeV2Payment() }))).rejects.toThrow('disk I/O error')
+    expect(error).toHaveBeenCalledOnce()
+    error.mockRestore()
+  })
 
   it('cannot be replayed through the engine when the facilitator omits the txHash', async () => {
     const { createTollBooth } = await import('./toll-booth.js')
