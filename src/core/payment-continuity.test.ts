@@ -80,7 +80,7 @@ describe.each(['memory', 'sqlite'])('%s recovery', kind => {
 it('uses the requested tier for probes, all per-request quotations and free credits', async () => {
   const storage = memoryStorage()
   const rails = [
-    createLnurlcashRail({ mints: ['mint.example.com'] }, storage),
+    createLnurlcashRail({ mints: ['mint.example.com'], onNoteReceived: () => {} }, storage),
     createIETFPaymentRail({ backend, storage, realm: 'test', hmacSecret: hex() }),
     createX402Rail({ network: 'base', receiverAddress: '0x' + '3'.repeat(40), facilitator: { verify: vi.fn() } }),
   ]

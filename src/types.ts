@@ -152,7 +152,9 @@ export interface LnurlcashRailConfig {
   timeoutMs?: number
   /**
    * Called after a note has been settled, with the replacement note this
-   * booth now owns. Fire-and-forget: the rail does NOT await this callback.
+   * booth now owns. Required: the replacement secret exists only in memory,
+   * so this is the only copy of the payment. Fire-and-forget: the rail does
+   * NOT await this callback; a thrown error or rejection is logged.
    * Use it to melt, persist or forward the note.
    *
    * Also called when a rotate landed, or may have landed, but settlement
@@ -161,7 +163,7 @@ export interface LnurlcashRailConfig {
    * so it is handed over for the operator to reconcile rather than dropped.
    * Such a note may turn out to be unspendable.
    */
-  onNoteReceived?: (note: ReceivedNote) => void | Promise<void>
+  onNoteReceived: (note: ReceivedNote) => void | Promise<void>
 }
 
 /**

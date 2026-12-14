@@ -9,10 +9,11 @@ Use `lnurlcash.mints` and a price in sats. This challenge-only fixture needs no 
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const notes = [] // Persist these in production: each is the only copy of a payment.
 const booth = new Booth({
   adapter: 'web-standard',
   storage: memoryStorage(),
-  lnurlcash: { mints: ['mint.example.org'], requireSignature: true },
+  lnurlcash: { mints: ['mint.example.org'], requireSignature: true, onNoteReceived: note => { notes.push(note) } },
   pricing: { '/forecast': 10 },
   upstream: 'http://localhost:8080',
   discovery: true, receipts: true

@@ -69,10 +69,11 @@ With `discovery: true`, request `GET /.well-known/toll-booth`. The example below
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const notes = [] // Persist these in production: each is the only copy of a payment.
 const booth = new Booth({
   adapter: 'web-standard', storage: memoryStorage(),
   upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
-  lnurlcash: { mints: ['mint.example.org'] },
+  lnurlcash: { mints: ['mint.example.org'], onNoteReceived: note => { notes.push(note) } },
   discovery: true, receipts: true
 })
 try {
@@ -182,7 +183,7 @@ At least one payment method is required. Multiple rails can be active simultaneo
 |--------|------|-------------|
 | `x402` | `X402RailConfig` | Prices use cents. The v2 offer uses atomic units and CAIP-2 network IDs. Use `x402Facilitator(client)` with an SDK facilitator. Set `publicOrigin` for absolute URLs and optionally `bazaar(path, method)` for discovery. Check [x402 amount units](https://github.com/forgesworn/toll-booth/blob/main/docs/site/payments/x402.md) before settlement. Requires `receiverAddress`, `network`, and a `facilitator`. |
 | `xcashu` | `XCashuConfig` | xcashu (NUT-18 CBOR offer) direct-header Cashu payments. Requires `mints` (array of accepted mint URLs) and `onProofsReceived(proofs, mintUrl, amount)`, which receives the swapped proofs: the only copy of the payment, so store them. Optional `unit` (default `'sat'`) and `legacyJson` (default `false`). |
-| `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts). Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified), `timeoutMs` (default `10000`) and `onNoteReceived` callback. Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
+| `lnurlcash` | `LnurlcashRailConfig` | LNURLcash bearer notes (proposed LUD-25, lnurl/luds#301) presented in an `X-LNURLcash` header. Requires `mints` (accepted mint hosts) and `onNoteReceived(note)`, which receives the replacement note: the only copy of the payment, so store it. Optional `unit` (default `'sat'`), `requireSignature` (default `false`; when on, the note's certificate, `c` or the older `sig`, must verify under the rule for its shape, and the replacement must come back certified) and `timeoutMs` (default `10000`). Works with mints from before and after the 29 Sep 2026 revision of LUD-25. |
 | `ietfPayment` | `IETFPaymentConfig` | MPP Lightning charge using draft-httpauth-payment-01. Default `Authorization`. Set `header: 'Payment-Authorization'` for separate app credentials. `forwardBearer: true` also passes the app Bearer token to the configured proxy upstream in this mode. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
 | `ietfSession` | `SessionConfig` | toll-booth session extension for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
 | `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
@@ -549,10 +550,11 @@ Use `lnurlcash.mints` and a price in sats. This challenge-only fixture needs no 
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const notes = [] // Persist these in production: each is the only copy of a payment.
 const booth = new Booth({
   adapter: 'web-standard',
   storage: memoryStorage(),
-  lnurlcash: { mints: ['mint.example.org'], requireSignature: true },
+  lnurlcash: { mints: ['mint.example.org'], requireSignature: true, onNoteReceived: note => { notes.push(note) } },
   pricing: { '/forecast': 10 },
   upstream: 'http://localhost:8080',
   discovery: true, receipts: true
@@ -719,7 +721,7 @@ const booth = new Booth({
   rootKey: '0123456789abcdef'.repeat(4), // disposable fixture only
   upstream: 'https://upstream.example.org', invoiceMaxAgeMs: 0,
   pricing: { '/forecast': 10 }, strictPricing: true, discovery: true,
-  lnurlcash: { mints: ['mint.example.org'] }
+  lnurlcash: { mints: ['mint.example.org'], onNoteReceived: () => {} } // fixture refuses notes below
 })
 export default {
   /** @param {Request} request */

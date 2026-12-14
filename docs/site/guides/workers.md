@@ -10,7 +10,7 @@ const booth = new Booth({
   rootKey: '0123456789abcdef'.repeat(4), // disposable fixture only
   upstream: 'https://upstream.example.org', invoiceMaxAgeMs: 0,
   pricing: { '/forecast': 10 }, strictPricing: true, discovery: true,
-  lnurlcash: { mints: ['mint.example.org'] }
+  lnurlcash: { mints: ['mint.example.org'], onNoteReceived: () => {} } // fixture refuses notes below
 })
 export default {
   /** @param {Request} request */

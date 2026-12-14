@@ -2,15 +2,15 @@
 
 ## v6 to v7
 
-**Breaking change:** `xcashu.onProofsReceived` is required.
+**Breaking change:** `xcashu.onProofsReceived` and `lnurlcash.onNoteReceived` are required.
 
 ### Why
 
-After the mint swap, the proofs the xcashu rail receives are the only copy of the payment. Without the callback they were not kept anywhere once the request ended.
+After the mint swap, the proofs the xcashu rail receives are the only copy of the payment, and so is the replacement note the LNURLcash rail rotates into. Without the callback they were not kept anywhere once the request ended.
 
 ### What to change
 
-Pass `onProofsReceived(proofs, mintUrl, amount)` and store the proofs durably, or melt or forward them. `Booth` and `createXCashuRail()` now throw at construction without it. The rail still does not await the callback, but a thrown error or rejected promise is now logged, without the proofs.
+For xcashu, pass `onProofsReceived(proofs, mintUrl, amount)`; for LNURLcash, pass `onNoteReceived(note)`. Store what they receive durably, or melt or forward it. `Booth`, `createXCashuRail()` and `createLnurlcashRail()` now throw at construction without them. The rails still do not await the callbacks, but a thrown error or rejected promise is now logged, without the proofs or note.
 
 ---
 

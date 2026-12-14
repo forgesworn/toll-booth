@@ -9,10 +9,11 @@ With `discovery: true`, request `GET /.well-known/toll-booth`. The example below
 ```js
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 
+const notes = [] // Persist these in production: each is the only copy of a payment.
 const booth = new Booth({
   adapter: 'web-standard', storage: memoryStorage(),
   upstream: 'http://localhost:8080', pricing: { '/forecast': 10 },
-  lnurlcash: { mints: ['mint.example.org'] },
+  lnurlcash: { mints: ['mint.example.org'], onNoteReceived: note => { notes.push(note) } },
   discovery: true, receipts: true
 })
 try {

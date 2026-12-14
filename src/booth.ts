@@ -101,6 +101,9 @@ export class Booth<A extends AdapterType = AdapterType> {
     if (config.xcashu && typeof config.xcashu.onProofsReceived !== 'function') {
       throw new Error('xcashu requires onProofsReceived to keep the received proofs')
     }
+    if (config.lnurlcash && typeof config.lnurlcash.onNoteReceived !== 'function') {
+      throw new Error('lnurlcash requires onNoteReceived to keep the received notes')
+    }
     if (!config.backend && !config.redeemCashu && !config.x402 && !config.xcashu && !config.lnurlcash) {
       throw new Error('At least one payment method required: provide a Lightning backend, redeemCashu callback, x402 config, xcashu config, or lnurlcash config')
     }

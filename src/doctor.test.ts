@@ -21,7 +21,7 @@ it('checks configuration, rates and backend availability without making an invoi
   const backend = paymentSimulator()
   const create = vi.spyOn(backend, 'createInvoice')
   const redeemCashu = vi.fn()
-  const input = { ...config, storage, backend, redeemCashu, lnurlcash: { mints: ['mint.example.com'] } }
+  const input = { ...config, storage, backend, redeemCashu, lnurlcash: { mints: ['mint.example.com'], onNoteReceived: () => {} } }
   expect((await doctor(input)).every(c => c.ok)).toBe(true)
   expect(create).not.toHaveBeenCalled()
   expect(redeemCashu).not.toHaveBeenCalled()

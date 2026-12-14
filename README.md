@@ -331,7 +331,7 @@ const booth = new Booth({
   adapter: 'web-standard',
   lnurlcash: {
     mints: ['mint.example.com'],
-    // Optional: sweep every note you take straight onto your own node.
+    // Required: the rotated note is the only copy of the payment. This sweeps it onto your own node.
     onNoteReceived: async note => {
       await meltNoteToLightning({
         noteUrl: note.url,

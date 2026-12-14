@@ -59,7 +59,7 @@ try {
       openApi: { openapi: '3.1.0', info: { title: 'Forecast', version: '1' }, servers: [{ url: origin }],
         paths: { '/data': { get: { operationId: 'getData', responses: { 200: { description: 'OK' } } } } } },
       ietfPayment: { realm: 'api.example.org', description: 'Weather data', header, forwardBearer: !!header },
-      xcashu: { mints: ['https://mint.test'], onProofsReceived: () => {} }, lnurlcash: { mints: ['mint.test'] },
+      xcashu: { mints: ['https://mint.test'], onProofsReceived: () => {} }, lnurlcash: { mints: ['mint.test'], onNoteReceived: () => {} },
       x402: {
         receiverAddress, network: 'base-sepolia', publicOrigin: origin, facilitator: x402Facilitator(facilitator),
         bazaar: (path, method) => method === 'GET' && path === '/data'
