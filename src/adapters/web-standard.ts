@@ -188,14 +188,25 @@ export function createWebStandardMiddleware(
       )
     }
 
-    const result = await engine.handle({
-      method: req.method,
-      path: canonicalPath,
-      headers,
-      ip,
-      body: req.body,
-      tier: url.searchParams.get('tier') ?? req.headers.get('x-toll-tier') ?? undefined,
-    })
+    let result: Awaited<ReturnType<TollBoothEngine['handle']>>
+    try {
+      result = await engine.handle({
+        method: req.method,
+        path: canonicalPath,
+        headers,
+        ip,
+        body: req.body,
+        tier: url.searchParams.get('tier') ?? req.headers.get('x-toll-tier') ?? undefined,
+      })
+    } catch (err) {
+      // A rail can fail after taking payment; it logs the details. Answer with
+      // a server error, never a fresh offer, and keep the message out of the log.
+      console.error('[toll-booth] Payment handling failed:', err instanceof Error ? err.constructor.name : typeof err)
+      return Response.json(
+        { error: 'Payment could not be completed' },
+        { status: 500, headers: applyNoStoreHeaders(new Headers(extraHeaders)) },
+      )
+    }
 
     if (result.action === 'pass' || result.action === 'proxy') {
       try {

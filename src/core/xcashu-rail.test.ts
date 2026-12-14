@@ -269,7 +269,7 @@ describe('xcashu-rail verify (mocked)', () => {
   })
 
   it('does not block verify if onProofsReceived throws, but logs it', async () => {
-    const onProofsReceived = vi.fn().mockImplementation(() => { throw new Error('callback exploded') })
+    const onProofsReceived = vi.fn().mockImplementation(() => { throw new Error('callback exploded: secret-in-message') })
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { createXCashuRail } = await import('./xcashu-rail.js')
@@ -280,11 +280,12 @@ describe('xcashu-rail verify (mocked)', () => {
     expect(onProofsReceived).toHaveBeenCalled()
     expect(error).toHaveBeenCalledOnce()
     expect(String(error.mock.calls[0][0])).toMatch(/onProofsReceived failed for 10 sat/)
+    expect(error.mock.calls.flat().map(String).join(' ')).not.toContain('secret-in-message')
     error.mockRestore()
   })
 
   it('does not block verify if onProofsReceived returns rejected promise, but logs it', async () => {
-    const onProofsReceived = vi.fn().mockRejectedValue(new Error('async callback exploded'))
+    const onProofsReceived = vi.fn().mockRejectedValue(new Error('async callback exploded: secret-in-message'))
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { createXCashuRail } = await import('./xcashu-rail.js')
@@ -295,6 +296,7 @@ describe('xcashu-rail verify (mocked)', () => {
     expect(onProofsReceived).toHaveBeenCalled()
     await vi.waitFor(() => expect(error).toHaveBeenCalledOnce())
     expect(String(error.mock.calls[0][0])).toMatch(/onProofsReceived failed for 10 sat/)
+    expect(error.mock.calls.flat().map(String).join(' ')).not.toContain('secret-in-message')
     error.mockRestore()
   })
 
@@ -306,19 +308,19 @@ describe('xcashu-rail verify (mocked)', () => {
     })
     const storage = {
       isSettled: vi.fn().mockReturnValue(false),
-      settleWithCredit: vi.fn().mockImplementation(() => { throw new Error('disk I/O error') }),
+      settleWithCredit: vi.fn().mockImplementation(() => { throw new Error(`disk I/O error near ${secret}`) }),
     } as any
     const onProofsReceived = vi.fn()
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     const { createXCashuRail } = await import('./xcashu-rail.js')
     const rail = createXCashuRail({ ...config, onProofsReceived }, storage)
-    await expect(rail.verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }))).rejects.toThrow('disk I/O error')
+    await expect(rail.verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }))).rejects.toThrow(/disk I\/O error/)
 
     expect(onProofsReceived).toHaveBeenCalledWith(proofs, 'https://mint.example.com', 10)
     expect(error).toHaveBeenCalledOnce()
     const logged = error.mock.calls.flat().map(String).join(' ')
-    expect(logged).toMatch(/received 10 sat .* but could not credit it/)
+    expect(logged).toMatch(/received 10 sat .* but could not credit it; the proofs went to onProofsReceived/)
     expect(logged).not.toContain(secret)
     expect(logged).not.toContain('sig1')
     error.mockRestore()
