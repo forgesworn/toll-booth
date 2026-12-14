@@ -1,3 +1,12 @@
+## 7.0.0 (2026-12-14)
+
+### Breaking Changes
+
+- require the xcashu and lnurlcash payment callbacks (#153)
+- xcashu.onProofsReceived and lnurlcash.onNoteReceived are required.
+
+
+
 ## 6.8.2 (2026-12-14)
 
 ### Bug Fixes
