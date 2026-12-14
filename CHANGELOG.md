@@ -1,3 +1,11 @@
+## 6.8.2 (2026-12-14)
+
+### Bug Fixes
+
+- log payments taken but not credited, and fail the request (#152)
+
+
+
 ## 6.8.1 (2026-12-14)
 
 ### Bug Fixes
