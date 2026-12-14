@@ -142,9 +142,8 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
           storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
         }
       } catch (error) {
-        const proofs = config.onProofsReceived ? 'the proofs went to onProofsReceived' : 'no onProofsReceived is set, so the proofs are lost'
         console.error(`[toll-booth] xcashu: received ${creditedAmount} ${unit} from ${tokenMint} but could not credit it; `
-          + `${proofs} (${errorName(error)})`)
+          + `the proofs went to onProofsReceived (${errorName(error)})`)
         throw error
       }
 

@@ -97,6 +97,10 @@ export class Booth<A extends AdapterType = AdapterType> {
   constructor(config: BoothOptions<A> & EventHandler) {
     if (config.ietfSession && !config.ietfPayment) throw new Error('ietfSession requires ietfPayment')
     if (config.ietfSession && !config.backend?.sendPayment) throw new Error('ietfSession requires backend.sendPayment()')
+    // Checked before storage opens, so a refused config leaves no database behind.
+    if (config.xcashu && typeof config.xcashu.onProofsReceived !== 'function') {
+      throw new Error('xcashu requires onProofsReceived to keep the received proofs')
+    }
     if (!config.backend && !config.redeemCashu && !config.x402 && !config.xcashu && !config.lnurlcash) {
       throw new Error('At least one payment method required: provide a Lightning backend, redeemCashu callback, x402 config, xcashu config, or lnurlcash config')
     }
