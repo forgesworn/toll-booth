@@ -136,13 +136,13 @@
     "check:discovery": "node scripts/check-discovery.mjs"
   },
   "dependencies": {
-    "@cashu/cashu-ts": "4.13.0",
+    "@cashu/cashu-ts": "4.14.1",
     "@forgesworn/nwc-kit": "0.1.9",
-    "@forgesworn/qr": "0.2.0",
-    "@lnurlcash/kit": "0.21.2",
-    "@scure/base": "2.4.0",
+    "@forgesworn/qr": "0.3.17",
+    "@lnurlcash/kit": "0.22.0",
+    "@scure/base": "2.5.1",
     "better-sqlite3": "^13.0.2",
-    "farrier-kit": "1.1.3",
+    "farrier-kit": "1.1.4",
     "macaroon": "^3.0.4"
   },
   "peerDependencies": {
