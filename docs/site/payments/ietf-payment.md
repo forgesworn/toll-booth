@@ -8,7 +8,7 @@ The booth implements the [Lightning charge](https://github.com/tempoxyz/mpp-spec
 
 For an API that uses Bearer authentication, set `header: 'Payment-Authorization'` inside `ietfPayment`. Express and Web Standard proxies strip payment credentials. Set `forwardBearer: true` in that same configuration only if the upstream should receive the app token.
 
-The server checks the invoice against the charge and caps the expiry at the invoice deadline. Memory and SQLite record issued challenges. Use persistent storage and a stable secret across restarts. Custom storage must implement `paymentChallenges`. During migration, let existing charges expire or finish on the old service before switching.
+The server checks the invoice against the charge and caps the expiry at the invoice deadline. Memory and SQLite record issued challenges. Use persistent storage and a stable secret across restarts. Custom storage must implement `paymentChallenges`. During migration, let existing charges and session challenges expire or finish on the old service before switching.
 
 ## Inspect an offer
 

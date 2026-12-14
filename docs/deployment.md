@@ -171,7 +171,7 @@ export default {
 ```
 
 **Limitations:**
-- No SQLite; use `memoryStorage()` (credits are lost on cold start) or implement a custom `StorageBackend` backed by Durable Objects or KV
+- No SQLite. `memoryStorage()` holds state per isolate and loses it on a cold start, so it is not suitable for Lightning payments in production (see [Horizontal scaling](#horizontal-scaling)). xcashu and LNURLcash payments are spent at the mint, so a token cannot be used twice. A custom `StorageBackend` must be synchronous, which rules out KV and calls to a Durable Object
 - No persistent Lightning backend; Cashu-only or an external backend accessible via HTTP
 - Worker memory limits apply; monitor credit map size
 
@@ -330,64 +330,33 @@ No PII is included in events. See the [security guide](security.md) for details 
 
 ## Horizontal scaling
 
-Macaroon-based authentication is inherently stateless from a verification perspective. The only secret required to verify any macaroon is the `rootKey`. This makes toll-booth well-suited to horizontal scaling and distributed deployments.
+Verifying a macaroon needs only the `rootKey`, but accepting a payment does not. Settlement markers, credit balances, sessions and payment challenges live in the `StorageBackend`, and they are what stop one payment being used twice. Every instance that takes payments must therefore use the same storage.
 
 ### What is stateless
 
-**Macaroon verification** requires only the `rootKey` (a 32-byte shared secret). Every toll-booth instance that shares the same `rootKey` can verify any macaroon minted by any other instance. There is no session table, no token store, no central auth database. The macaroon itself carries all the information needed for verification: the HMAC signature chain, the payment hash, the credit balance, and any caveats. Verification is a pure cryptographic check against the root key.
+**Macaroon verification** requires only the `rootKey` (a 32-byte shared secret). Every instance that shares the same `rootKey` can verify any macaroon minted by any other instance.
 
-**Caveat enforcement** (route, expires, ip) is evaluated against the current request context. No external state needed.
+**Caveat enforcement** (route, expires, ip) is evaluated against the current request context.
 
-**Preimage verification** (SHA256 check) is a pure computation. No state needed.
+**Preimage verification** (SHA256 check) is a pure computation.
 
 ### What is stateful
 
-**Credit balances** are stored in the `StorageBackend` (SQLite by default). This is the only component that requires shared state for multi-instance deployments.
+**Settlements and credit balances.** A paid L402 credential is credited the first time the storage sees its payment hash. Storage that has not seen it credits it again.
 
-**Invoice records** and **Cashu claims** are stored in the same backend for crash recovery and status polling.
+**Payment challenges and sessions.** IETF Payment charges and session deposits are accepted only by the storage that recorded the challenge. Sessions, their balances and their refunds live in the same storage.
+
+**Invoice records and Cashu claims** serve status polling, Cashu redemption and crash recovery, so those requests must reach the storage that created the invoice.
+
+**Per-instance memory.** The free-tier allowance and usage stats are held in memory, so each instance keeps its own.
 
 ### Scaling strategies
 
-```
-                        ┌──────────────┐
-                        │ Load balancer │
-                        └──────┬───────┘
-               ┌───────────────┼───────────────┐
-               ▼               ▼               ▼
-        ┌─────────────┐ ┌─────────────┐ ┌─────────────┐
-        │ toll-booth-1 │ │ toll-booth-2 │ │ toll-booth-3 │
-        │ rootKey: ABC │ │ rootKey: ABC │ │ rootKey: ABC │
-        └──────┬──────┘ └──────┬──────┘ └──────┬──────┘
-               └───────────────┼───────────────┘
-                               ▼
-                     ┌──────────────────┐
-                     │ Shared storage   │
-                     │ (external DB or  │
-                     │  sticky sessions)│
-                     └──────────────────┘
-```
+**Single instance (recommended):** One toll-booth instance with SQLite. Handles thousands of requests per second. This is sufficient for most deployments.
 
-**Single node (simplest):** One toll-booth instance with SQLite. Handles thousands of requests per second. This is sufficient for most deployments.
+**Separate storage per instance is not supported.** Do not run several instances that each have their own database, including behind a load balancer with sticky sessions. An instance cannot see payments recorded in another instance's storage, and status, redemption and session requests fail when they reach an instance that did not issue the invoice or challenge. Load balancer affinity does not change this.
 
-**Sticky sessions:** Run multiple instances, each with its own SQLite database. Use session affinity at the load balancer (hash on the `Authorization` header or client IP) so each client always hits the same instance. No shared storage needed; each instance manages its own credit balances.
-
-**Shared storage:** Implement a custom `StorageBackend` backed by PostgreSQL, Redis, or another shared data store. All instances share credit balances and invoice records. This is the most flexible approach but requires more infrastructure.
-
-```typescript
-import { Booth } from '@forgesworn/toll-booth'
-
-// Every instance uses the same rootKey and shared storage
-const booth = new Booth({
-  adapter: 'express',
-  backend: phoenixdBackend({ url: '...', password: '...' }),
-  rootKey: process.env.ROOT_KEY!,       // same across all instances
-  storage: myPostgresStorage(),          // custom StorageBackend implementation
-  pricing: { '/api/resource': 10 },
-  upstream: 'http://localhost:8080',
-})
-```
-
-The `StorageBackend` interface is intentionally minimal (credit balance, invoice storage, Cashu claims). Implementing it against a shared database is straightforward; see `src/storage/interface.ts` for the full interface and `src/storage/memory.ts` for a reference implementation.
+**Shared storage:** Several instances can share one `StorageBackend`, provided its settlement, crediting and session operations are atomic across all of them. The interface is synchronous today, which makes a network database such as PostgreSQL or Redis impractical, since their Node drivers are asynchronous. See `src/storage/interface.ts` for the contract each operation must meet.
 
 ### Key management for distributed deployments
 
