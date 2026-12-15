@@ -8,6 +8,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import express from 'express'
 import { Hono } from 'hono'
+import { cors } from 'hono/cors'
 import { createHonoTollBooth } from './hono.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
 import { createExpressMiddleware } from './express.js'
@@ -48,11 +49,15 @@ describe('payment failure after money moved', () => {
       complete: () => { throw new Error(SECRET) },
     } as unknown as TollBoothEngine
     const app = new Hono()
+    const origin = 'https://client.example.org'
+    app.use('*', cors({ origin, credentials: true }))
     app.use('*', createHonoTollBooth({ engine: failing }).authMiddleware)
     app.get('/api', () => new Response(new ReadableStream({ cancel }), {
       headers: { 'Content-Length': '900', 'Cache-Control': 'public', 'X-Receipt-Token': SECRET },
     }))
-    const res = await app.request('/api')
+    const res = await app.request('/api', { headers: { Origin: origin } })
+    expect(res.headers.get('access-control-allow-origin')).toBe(origin)
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true')
     expect(res.headers.get('content-length')).toBeNull()
     expect(res.headers.get('x-receipt-token')).toBeNull()
     expect(cancel).toHaveBeenCalledOnce()

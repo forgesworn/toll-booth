@@ -249,10 +249,16 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     try {
       completeResponse(engine, result, c.res, start)
     } catch {
-      // Clear the finalised response so Hono cannot merge stale content headers.
+      // Keep the app's CORS policy so the browser can read the error.
+      // Reset the response to prevent Hono from merging stale content or receipt headers.
+      const failure = paymentFailure()
+      for (const name of ['Access-Control-Allow-Origin', 'Access-Control-Allow-Credentials', 'Access-Control-Expose-Headers']) {
+        const value = c.res.headers.get(name)
+        if (value !== null) failure.headers.set(name, value)
+      }
       void c.res.body?.cancel().catch(() => {})
       c.res = undefined
-      c.res = paymentFailure()
+      c.res = failure
       return
     }
     for (const name of ['X-Toll-Cost', 'X-Receipt-Token', 'X-Payment-Receipt']) c.header(name, undefined)

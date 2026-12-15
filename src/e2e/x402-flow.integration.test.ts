@@ -193,6 +193,33 @@ describe('x402 integration flow', () => {
     booth.close()
   })
 
+  it('Booth sends the settlement reference only to the configured credit failure observer', async () => {
+    const storage = memoryStorage()
+    storage.settleWithCredit = () => { throw new Error('private storage error') }
+    const onCreditFailure = vi.fn()
+    const booth = new Booth({
+      adapter: 'web-standard', upstream: 'http://localhost:3000',
+      pricing: { '/api/test': { usd: 5 } }, storage,
+      x402: { receiverAddress, network: 'base', facilitator: mockFacilitator(), creditMode: true, onCreditFailure },
+    })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const response = await booth.middleware(new Request('https://example.org/api/test', {
+        headers: { 'Payment-Signature': v2PaymentHeader() },
+      }))
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ error: 'Payment could not be completed' })
+      expect(error.mock.calls).toEqual([
+        ['[toll-booth] x402: settlement reported. Reconcile the local credit.'],
+        ['[toll-booth] Payment handling failed'],
+      ])
+      expect(onCreditFailure).toHaveBeenCalledExactlyOnceWith({ txHash })
+    } finally {
+      error.mockRestore()
+      booth.close()
+    }
+  })
+
   it('still accepts legacy x-payment header', async () => {
     const facilitator = mockFacilitator()
     const booth = new Booth({

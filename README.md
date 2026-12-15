@@ -135,7 +135,7 @@ curl -H "Authorization: L402 <macaroon>:<preimage>" http://localhost:3000/api/jo
 - **x402 stablecoin payments** - [quote exact USDC in atomic units](docs/site/payments/x402.md) and connect a facilitator for verification and settlement.
 - **Cashu-only mode** - no Lightning node required; ideal for serverless and edge deployments
 - **Credit system** - pre-paid balance with volume discount tiers
-- **Free tier** - configurable daily allowance (IP-hashed, no PII stored)
+- **Free tier** - configurable daily allowance per IP hash
 - **Privacy by design** - no phone-home telemetry. Rate limits use keyed daily IP hashes. Middleware diagnostics omit payment identifiers, amounts and backend messages.
 - **Self-service payment page** - QR codes, tier selector, wallet adapter buttons
 - **SQLite persistence** - WAL mode, automatic invoice expiry pruning
@@ -607,7 +607,7 @@ const booth = new Booth({
 
 These callbacks run in the request path. Keep them fast. A thrown error or rejected promise produces a generic warning and leaves the payment flow intact. Hono users can supply the same callbacks to `createTollBooth()`.
 
-Event payloads can contain payment hashes, balances and request paths. Prefer aggregate counts and keep any reconciliation records in operator-controlled storage. See [operator diagnostics](docs/operations.md#diagnostics-and-reconciliation) for failure handling.
+The [exported event types](src/types.ts) are `PaymentEvent`, `RequestEvent` and `ChallengeEvent`. Payloads can contain payment hashes, balances and request paths. Prefer aggregate counts and keep any reconciliation records in operator-controlled storage. See [operator diagnostics](docs/operations.md#diagnostics-and-reconciliation) for failure handling.
 
 ---
 

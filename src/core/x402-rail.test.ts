@@ -266,7 +266,7 @@ describe('X402Rail', () => {
       expect(error).toHaveBeenCalledOnce()
       expect(error.mock.calls).toEqual([['[toll-booth] x402: settlement reported. Reconcile the local credit.']])
       expect(onCreditFailure).toHaveBeenCalledExactlyOnceWith({ txHash })
-      expect(warn.mock.calls).toEqual([['[toll-booth] Event observer failed']])
+      await vi.waitFor(() => expect(warn.mock.calls).toEqual([['[toll-booth] Event observer failed']]))
       warn.mockRestore()
       error.mockRestore()
     })
