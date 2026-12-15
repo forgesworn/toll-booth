@@ -139,12 +139,22 @@ export interface HonoTollBooth {
   createPaymentApp: (paymentConfig: PaymentAppConfig) => Hono
 }
 
-function paymentFailure(): Response {
+function paymentFailure(c: Context): void {
   report('payment')
-  return Response.json({ error: 'Payment could not be completed' }, {
+  const failure = Response.json({ error: 'Payment could not be completed' }, {
     status: 500,
     headers: { 'Cache-Control': 'no-store', 'Pragma': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
   })
+  // Keep the app's CORS policy so the browser can read the error.
+  // Hono otherwise merges stale cache, content and receipt headers into the 500.
+  const previous = c.res
+  for (const name of ['Access-Control-Allow-Origin', 'Access-Control-Allow-Credentials', 'Access-Control-Expose-Headers', 'Vary']) {
+    const value = previous.headers.get(name)
+    if (value !== null) failure.headers.set(name, value)
+  }
+  void previous.body?.cancel().catch(() => {})
+  c.res = undefined
+  c.res = failure
 }
 
 /**
@@ -204,7 +214,7 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     try {
       result = await engine.handle(tollReq)
     } catch {
-      return paymentFailure()
+      return paymentFailure(c)
     }
 
     if (result.action === 'challenge' || result.action === 'respond') {
@@ -249,17 +259,7 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     try {
       completeResponse(engine, result, c.res, start)
     } catch {
-      // Keep the app's CORS policy so the browser can read the error.
-      // Reset the response to prevent Hono from merging stale content or receipt headers.
-      const failure = paymentFailure()
-      for (const name of ['Access-Control-Allow-Origin', 'Access-Control-Allow-Credentials', 'Access-Control-Expose-Headers']) {
-        const value = c.res.headers.get(name)
-        if (value !== null) failure.headers.set(name, value)
-      }
-      void c.res.body?.cancel().catch(() => {})
-      c.res = undefined
-      c.res = failure
-      return
+      return paymentFailure(c)
     }
     for (const name of ['X-Toll-Cost', 'X-Receipt-Token', 'X-Payment-Receipt']) c.header(name, undefined)
 

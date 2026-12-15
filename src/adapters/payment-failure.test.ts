@@ -36,8 +36,19 @@ describe('payment failure after money moved', () => {
   it('Hono handles the failure without sending the original error to its default logger', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const app = new Hono()
+    const origin = 'https://client.example.org'
+    app.use('*', cors({ origin, credentials: true }))
+    app.use('*', async (c, next) => {
+      c.header('Cache-Control', 'public, max-age=60')
+      c.header('Vary', 'Accept')
+      await next()
+    })
     app.use('*', createHonoTollBooth({ engine }).authMiddleware)
-    const res = await app.request('/api')
+    const res = await app.request('/api', { headers: { Origin: origin } })
+    expect(res.headers.get('access-control-allow-origin')).toBe(origin)
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true')
+    expect(res.headers.get('vary')).toContain('Accept')
+    expect(res.headers.get('vary')).toContain('Origin')
     expectServerError(res.status, res.headers, await res.json(), error.mock.calls.flat().map(String).join(' '))
   })
 
