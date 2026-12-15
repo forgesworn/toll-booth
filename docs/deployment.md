@@ -311,20 +311,20 @@ Use the event hooks for operational visibility:
 ```typescript
 const booth = new Booth({
   // ...
-  onPayment: (event) => {
-    metrics.increment('payments', { amount: event.amountSats })
+  onPayment: () => {
+    metrics.increment('payments')
   },
   onRequest: (event) => {
     metrics.histogram('request_latency', event.latencyMs)
     metrics.increment('requests', { auth: event.authenticated ? 'l402' : 'free' })
   },
-  onChallenge: (event) => {
-    metrics.increment('challenges', { endpoint: event.endpoint })
+  onChallenge: () => {
+    metrics.increment('challenges')
   },
 })
 ```
 
-No PII is included in events. See the [security guide](security.md) for details on what data is collected.
+Events can include request paths, payment identifiers and balances. Avoid using those as metric labels. See [diagnostics and reconciliation](operations.md#diagnostics-and-reconciliation).
 
 ---
 

@@ -44,6 +44,8 @@ export interface X402RailConfig {
   /** Opt in per route and method with the output of declareDiscoveryExtension().bazaar. */
   bazaar?: (path: string, method: string) => { info: { input: object }; schema: object } | undefined
   facilitator: X402Facilitator
+  /** Reconcile reported settlement if local processing throws. Check the ledger before retrying. */
+  onCreditFailure?: (event: { txHash: string }) => void | Promise<void>
   creditMode?: boolean  // default: true
   facilitatorUrl?: string
   /** Max seconds before payment authorisation expires. Default 3600. */

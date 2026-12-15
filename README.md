@@ -136,7 +136,7 @@ curl -H "Authorization: L402 <macaroon>:<preimage>" http://localhost:3000/api/jo
 - **Cashu-only mode** - no Lightning node required; ideal for serverless and edge deployments
 - **Credit system** - pre-paid balance with volume discount tiers
 - **Free tier** - configurable daily allowance (IP-hashed, no PII stored)
-- **Privacy by design** - no personal data collected or stored; IP addresses are one-way hashed with a daily-rotating salt before any processing
+- **Privacy by design** - no phone-home telemetry. Rate limits use keyed daily IP hashes. Middleware diagnostics omit payment identifiers, amounts and backend messages.
 - **Self-service payment page** - QR codes, tier selector, wallet adapter buttons
 - **SQLite persistence** - WAL mode, automatic invoice expiry pruning
 - **Three framework adapters** - Express, Web Standard (Deno/Bun/Workers), and Hono
@@ -589,36 +589,25 @@ This is the L402 flow. The other rails (xcashu, LNURLcash, x402 and IETF Payment
 
 ## Event hooks
 
-Three optional callbacks let you observe the payment lifecycle without modifying the core flow:
+Three optional callbacks let you count events locally without recording individual payments.
 
 ```typescript
+const counts = { payments: 0, requests: 0, challenges: 0 }
 const booth = new Booth({
   adapter: 'express',
   backend: phoenixdBackend({ url: 'http://localhost:9740', password: process.env.PHOENIXD_PASSWORD! }),
   pricing: { '/api/resource': 10 },
   upstream: 'http://localhost:8080',
 
-  // Fired once per payment hash on first successful authentication
-  onPayment: (event) => {
-    console.log(`Received ${event.amount} ${event.currency} via ${event.rail} (${event.paymentHash})`)
-    // event: { timestamp, paymentHash, amountSats, currency, rail }
-  },
-
-  // Fired on every authenticated or free-tier request
-  onRequest: (event) => {
-    console.log(`${event.endpoint} -${event.amount ?? event.satsDeducted} ${event.currency ?? 'sat'}, ${event.remainingBalance} remaining`)
-    // event: { timestamp, endpoint, satsDeducted, remainingBalance, latencyMs, authenticated, currency, tier }
-  },
-
-  // Fired when a 402 payment challenge is issued
-  onChallenge: (event) => {
-    console.log(`Challenged ${event.endpoint} for ${event.amountSats} sats`)
-    // event: { timestamp, endpoint, amountSats }
-  },
+  onPayment: () => { counts.payments++ },
+  onRequest: () => { counts.requests++ },
+  onChallenge: () => { counts.challenges++ },
 })
 ```
 
-Use these for logging, analytics, webhook dispatch, or feeding a metrics pipeline. They fire synchronously in the request path, so keep them fast. A thrown error or rejected promise produces a warning and leaves the payment flow intact. For Hono, these same callbacks are available in the `createTollBooth()` engine config.
+These callbacks run in the request path. Keep them fast. A thrown error or rejected promise produces a generic warning and leaves the payment flow intact. Hono users can supply the same callbacks to `createTollBooth()`.
+
+Event payloads can contain payment hashes, balances and request paths. Prefer aggregate counts and keep any reconciliation records in operator-controlled storage. See [operator diagnostics](docs/operations.md#diagnostics-and-reconciliation) for failure handling.
 
 ---
 

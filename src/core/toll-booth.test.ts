@@ -338,9 +338,13 @@ describe('reconcile', () => {
 
     await engine.handle(req)
 
-    const result = engine.reconcile(paymentHash, 100)
-    expect(result.adjusted).toBe(true)
-    expect(result.newBalance).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = engine.reconcile(paymentHash, 100)
+      expect(result.adjusted).toBe(true)
+      expect(result.newBalance).toBe(0)
+      expect(warn).not.toHaveBeenCalled()
+    } finally { warn.mockRestore() }
   })
 
   it('no-ops when actual equals estimated', async () => {

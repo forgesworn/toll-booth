@@ -1,4 +1,5 @@
 // src/core/toll-booth.ts
+import { report } from './diagnostics.js'
 import { createJournal, receiptHeaders, type PaymentOperations } from './receipts.js'
 import type { ResponseMetrics } from './types.js'
 import { observe } from './observe.js'
@@ -629,7 +630,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
           })
         } catch {
           // Keep the original debit. A failed meter must not trigger a retry of paid work.
-          console.warn('[toll-booth] Upstream cost measurement failed')
+          report('measurement')
           return
         }
       } else if (!stored || stored.mode === 'credit') {
@@ -678,10 +679,6 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       observe(config.onAdjustment, {
         rail: entry.rail, currency: entry.currency, endpoint: entry.endpoint, delta: before - newBalance,
       })
-      if (delta < 0) {
-        const unit = entry.currency === 'usd' ? 'cents' : 'sats'
-        console.warn(`[toll-booth] Reconciliation: additional charge of ${-delta} ${unit} for ${paymentHash}, new balance ${newBalance}`)
-      }
       return { adjusted: true, newBalance, delta }
     },
   }

@@ -146,6 +146,8 @@ describe('renderPaymentPage', () => {
       cashuEnabled: false,
     })
 
+    expect(html).toContain("console.error('WebLN payment failed')")
+    expect(html).toContain("console.error('Tier selection failed')")
     expect(html).toContain('setInterval')
     expect(html).toContain('window.location.pathname + window.location.search')
     expect(html).toContain('statusToken')

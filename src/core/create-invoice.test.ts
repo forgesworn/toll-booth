@@ -194,15 +194,18 @@ describe('handleCreateInvoice', () => {
 
   // --- Error handling ---
 
-  it('returns failure when backend throws', async () => {
-    const backend = mockBackend({
-      createInvoice: vi.fn().mockRejectedValue(new Error('connection refused')),
-    })
-    const deps = makeDeps({ backend })
-    const result = await handleCreateInvoice(deps, {})
-    expect(result.success).toBe(false)
-    expect(result.error).toBe('Failed to create invoice')
-  })
+  it.each([new Error('private backend text'), { detail: 'private provider reply' }])(
+    'keeps backend failures out of the response and log',
+    async (failure) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const backend = mockBackend({ createInvoice: vi.fn().mockRejectedValue(failure) })
+        const result = await handleCreateInvoice(makeDeps({ backend }), {})
+        expect(result).toEqual({ success: false, error: 'Failed to create invoice' })
+        expect(error.mock.calls).toEqual([['[toll-booth] Invoice creation failed']])
+      } finally { error.mockRestore() }
+    },
+  )
 })
 
 describe('invoice rate limiting', () => {

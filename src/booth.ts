@@ -1,4 +1,5 @@
 // src/booth.ts
+import { report } from './core/diagnostics.js'
 import { observe } from './core/observe.js'
 import type { BoothConfig, EventHandler, PaymentEvent } from './types.js'
 import { normalisePricingTable } from './core/payment-rail.js'
@@ -309,9 +310,7 @@ export class Booth<A extends AdapterType = AdapterType> {
     // Auto-recover any pending Cashu claims from a previous crash
     if (this.redeemCashu) {
       const fn = this.redeemCashu
-      this.recoverPendingClaims(fn).catch((err) => {
-        console.warn('[toll-booth] Cashu recovery failed:', err instanceof Error ? err.message : err)
-      })
+      this.recoverPendingClaims(fn).catch(() => report('cashuRecovery'))
     }
   }
 
@@ -362,10 +361,7 @@ export class Booth<A extends AdapterType = AdapterType> {
         const invoice = this.storage.getInvoice(leasedClaim.paymentHash)
         if (!Number.isSafeInteger(credited) || credited < 0) continue
         if (invoice?.amountSats !== undefined && credited > invoice.amountSats) {
-          console.warn(
-            `[toll-booth] Recovery: rejecting overpayment for ${leasedClaim.paymentHash}: ` +
-            `expected ${invoice.amountSats}, got ${credited}`,
-          )
+          report('cashuOverpayment')
           continue
         }
         if (this.storage.settleWithCredit(leasedClaim.paymentHash, credited, randomBytes(32).toString('hex'))) {

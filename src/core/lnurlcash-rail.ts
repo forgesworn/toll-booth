@@ -6,6 +6,7 @@
 // ownership to this server, and burns the presented secret, so a replayed
 // note fails at the mint rather than at a local replay table.
 
+import { report } from './diagnostics.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { hashK1, serverOf } from '@lnurlcash/kit'
 import {
@@ -91,22 +92,6 @@ export function encodeLnurlcashRequest(amountSats: number, unit: 'sat', mints: s
 }
 
 /**
- * Log the class of a settlement failure so an operator can tell "the mint is
- * down" from "that note was already spent". Off unless TOLL_BOOTH_DEBUG is
- * set: never logs the note URL or any secret, only the error class.
- */
-/** Name the failure without its message, which may quote the note. */
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.constructor.name : typeof error
-}
-
-function logSettlementFailure(error: unknown): void {
-  if (!process.env.TOLL_BOOTH_DEBUG) return
-  const name = error instanceof Error ? error.constructor.name : typeof error
-  console.debug(`[lnurlcash] note refused: ${name}`)
-}
-
-/**
  * Normalise a configured mint to a bare host. Accepts a host
  * (`mint.example.com`, `127.0.0.1:8899`) or any URL on that host.
  */
@@ -181,9 +166,7 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
       // Fire-and-forget: hand the operator a note this booth now owns.
       // Callback errors never block the payment flow, but the operator must see them.
       const handOver = (k1: string, amountMsat: number, certificate?: string): void => {
-        const lost = (error: unknown) => console.error(
-          `[toll-booth] lnurlcash: onNoteReceived failed for a note from ${serverOf(noteUrl)}; `
-          + `the replacement note may be lost (${errorName(error)})`)
+        const lost = () => report('noteHandover')
         try {
           const result = config.onNoteReceived({
             url: noteUrlWith(noteUrl, k1, amountMsat, certificate),
@@ -194,8 +177,8 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
           if (result && typeof (result as Promise<void>).catch === 'function') {
             (result as Promise<void>).catch(lost)
           }
-        } catch (error) {
-          lost(error)
+        } catch {
+          lost()
         }
       }
 
@@ -263,13 +246,12 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
         // The note was rotated but the ledger write failed: log it and rethrow,
         // so the payer gets a server error rather than a fresh offer.
         if (crediting) {
-          console.error(`[toll-booth] lnurlcash: a note from ${serverOf(noteUrl)} was rotated but could not be credited; `
-            + `the replacement went to onNoteReceived (${errorName(error)})`)
+          report('noteCredit')
           throw error
         }
         // Mint unreachable, note already spent, note unknown, or an
         // ambiguous rotate. All of them fail closed: no access is granted.
-        logSettlementFailure(error instanceof RotateError ? error.cause : error)
+        if (typeof process !== 'undefined' && process.env?.TOLL_BOOTH_DEBUG) report('noteRefused')
         // A rotate that may have landed still moved the caller's value under
         // a secret only this booth holds. Dropping it would destroy that
         // value, so the operator gets it to reconcile.

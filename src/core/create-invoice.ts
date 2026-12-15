@@ -1,4 +1,5 @@
 // src/core/create-invoice.ts
+import { report } from './diagnostics.js'
 import { randomBytes } from 'node:crypto'
 import type { LightningBackend, CreditTier } from '../types.js'
 import type { StorageBackend } from '../storage/interface.js'
@@ -111,8 +112,8 @@ export async function handleCreateInvoice(
         qrSvg: qrSvg ?? '',
       },
     }
-  } catch (err) {
-    console.error('[toll-booth] create invoice error:', err instanceof Error ? err.message : err)
+  } catch {
+    report('invoice')
     return { success: false, error: 'Failed to create invoice' }
   }
 }

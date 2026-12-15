@@ -1,3 +1,4 @@
+import { report } from './diagnostics.js'
 import { randomBytes } from 'node:crypto'
 import { PaymentRequest, Wallet, getTokenMetadata, sumProofs } from '@cashu/cashu-ts'
 import type { TollBoothRequest } from './types.js'
@@ -6,11 +7,6 @@ import type { XCashuConfig } from '../types.js'
 import type { StorageBackend } from '../storage/interface.js'
 
 const FAIL: RailVerifyResult = { authenticated: false, paymentId: '', mode: 'credit', currency: 'sat' }
-
-/** Name the failure without its message, which may quote the proofs. */
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.constructor.name : typeof error
-}
 
 export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend): PaymentRail {
   // After the swap the proofs exist only in memory. Without the callback every
@@ -118,16 +114,14 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
 
       // Hand the proofs over first (fire-and-forget): they are the only copy of
       // the payment. A failure never blocks the request, but the operator must see it.
-      const lost = (error: unknown) => console.error(
-        `[toll-booth] xcashu: onProofsReceived failed for ${creditedAmount} ${unit} from ${tokenMint}; `
-        + `the received proofs may be lost (${errorName(error)})`)
+      const lost = () => report('xcashuHandover')
       try {
         const cbResult = onProofsReceived(receivedProofs, tokenMint, creditedAmount)
         if (cbResult && typeof (cbResult as Promise<void>).catch === 'function') {
           (cbResult as Promise<void>).catch(lost)
         }
-      } catch (error) {
-        lost(error)
+      } catch {
+        lost()
       }
 
       // Generate payment ID and settlement secret
@@ -142,8 +136,7 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
           storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
         }
       } catch (error) {
-        console.error(`[toll-booth] xcashu: received ${creditedAmount} ${unit} from ${tokenMint} but could not credit it; `
-          + `the proofs went to onProofsReceived (${errorName(error)})`)
+        report('xcashuCredit')
         throw error
       }
 

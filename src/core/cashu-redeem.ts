@@ -1,3 +1,4 @@
+import { report } from './diagnostics.js'
 import { observe } from './observe.js'
 import { randomBytes } from 'node:crypto'
 import type { StorageBackend } from '../storage/interface.js'
@@ -99,10 +100,7 @@ export async function handleCashuRedeem(
         return { success: false, error: 'Redeem callback returned negative or invalid amount', status: 500 }
       }
       if (invoice.amountSats !== undefined && credited !== invoice.amountSats) {
-        console.warn(
-          `[toll-booth] Cashu redeem amount mismatch for ${paymentHash}: ` +
-          `expected ${invoice.amountSats}, got ${credited}`,
-        )
+        report('cashuMismatch')
         // Reject overpayment to prevent credit inflation via a malicious redeem callback
         if (credited > invoice.amountSats) {
           return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 400 }
@@ -119,11 +117,8 @@ export async function handleCashuRedeem(
     } catch {
       return { success: false, state: 'pending', retryAfterMs: 2000 }
     }
-  } catch (err) {
-    const errTag = err instanceof Error
-      ? `${err.constructor.name}${(err as NodeJS.ErrnoException).code ? ` [${(err as NodeJS.ErrnoException).code}]` : ''}`
-      : 'unknown'
-    console.error('[toll-booth] Cashu redeem error:', errTag)
+  } catch {
+    report('cashuRedeem')
     return { success: false, error: 'Cashu redemption failed', status: 500 }
   }
 }

@@ -20,6 +20,16 @@ Supply your own `saveNote` function that stores replacement notes securely. The 
 
 The command checks configuration, prices, storage access and configured LNURLcash mint names. For Lightning it performs a read-only health check or a lookup of a random invoice. It never creates an invoice or spends funds. A passing probe does not establish channel liquidity, mint availability or suitability for live payments. A failing check exits with status 1.
 
+## Diagnostics and reconciliation
+
+Payment failures produce fixed console messages. Ordinary charges and balance adjustments are quiet. The middleware does not print payment hashes, transaction references, mint hosts, amounts, balances or raw errors. Setting `TOLL_BOOTH_DEBUG` enables a generic LNURLcash refusal message. The local CLI demo prints simulated credentials for testing.
+
+- If a swap or note rotation succeeds and crediting fails, check the records saved by `onProofsReceived` or `onNoteReceived` against the ledger. A separate handover warning means the callback itself failed and the replacement value may be lost.
+- If x402 reports settlement and local processing throws, the credit may already have committed. Check the facilitator and local ledger before taking further action. The console no longer includes the transaction hash. To receive it privately, set `x402.onCreditFailure` to a function accepting `{ txHash }`. This optional callback runs without waiting for completion. It can signal a need for reconciliation but cannot guarantee durable delivery.
+- A payment handling error can occur after funds move. Do not ask the payer to pay again until you have reconciled the outcome. Hono now handles engine and completion exceptions with a generic, non-cacheable 500 response. Errors in your own downstream handlers remain under your application's control.
+
+Keep the financial records needed for reconciliation in your own storage. Event callbacks, application logs, reverse proxies and payment providers have their own data handling policies. Check which details they retain, including URL paths and query strings. If you match alerts on console text, update them for these messages.
+
 ## Local development
 
 Use `paymentSimulator()` as the Lightning backend with `memoryStorage()` in a local fixture. After a 402 call `simulator.settle(body.l402.payment_hash)` in your test and use the returned preimage with the macaroon. Call `simulator.fail(true)` to simulate an outage and `simulator.fail(false)` to restore it. Simulated invoices have no monetary value. Never expose the simulator or its settle method on a live service.

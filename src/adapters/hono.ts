@@ -1,4 +1,5 @@
 // src/adapters/hono.ts
+import { report } from '../core/diagnostics.js'
 import { Hono } from 'hono'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
@@ -138,6 +139,14 @@ export interface HonoTollBooth {
   createPaymentApp: (paymentConfig: PaymentAppConfig) => Hono
 }
 
+function paymentFailure(): Response {
+  report('payment')
+  return Response.json({ error: 'Payment could not be completed' }, {
+    status: 500,
+    headers: { 'Cache-Control': 'no-store', 'Pragma': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
+  })
+}
+
 /**
  * Creates a Hono middleware that enforces L402 payment gating.
  *
@@ -191,7 +200,12 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
       tier: c.req.query('tier') ?? c.req.header('x-toll-tier'),
     }
 
-    const result = await engine.handle(tollReq)
+    let result: Awaited<ReturnType<TollBoothEngine['handle']>>
+    try {
+      result = await engine.handle(tollReq)
+    } catch {
+      return paymentFailure()
+    }
 
     if (result.action === 'challenge' || result.action === 'respond') {
       c.header('Cache-Control', 'no-store')
@@ -232,7 +246,15 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
 
     const start = Date.now()
     await next()
-    completeResponse(engine, result, c.res, start)
+    try {
+      completeResponse(engine, result, c.res, start)
+    } catch {
+      // Clear the finalised response so Hono cannot merge stale content headers.
+      void c.res.body?.cancel().catch(() => {})
+      c.res = undefined
+      c.res = paymentFailure()
+      return
+    }
     for (const name of ['X-Toll-Cost', 'X-Receipt-Token', 'X-Payment-Receipt']) c.header(name, undefined)
 
     // Return the client-facing engine headers (balance, free-tier counter,

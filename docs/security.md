@@ -268,7 +268,7 @@ flowchart TD
     D --> E[Rate-limit /create-invoice at reverse proxy]
     E --> F[Make redeemCashu idempotent]
     F --> G[Monitor event hooks for anomalies]
-    G --> H[Set up log aggregation]
+    G --> H[Check diagnostics and alerts]
 ```
 
 1. **Set a persistent `rootKey`** - without it, macaroons are invalidated on restart
@@ -278,7 +278,7 @@ flowchart TD
 5. **Rate-limit `/create-invoice`** at your reverse proxy - each call creates a real Lightning invoice
 6. **Make `redeemCashu` idempotent** - crash recovery depends on it
 7. **Monitor event hooks** - use `onPayment`, `onRequest`, and `onChallenge` for anomaly detection
-8. **Aggregate logs** - payment and request events contain no PII but are valuable for debugging
+8. **Check diagnostics and alerts** - monitor fixed failure messages. Keep payment identifiers, credentials, paths and event payloads out of general logs. Check the [operator guide](operations.md#diagnostics-and-reconciliation) before configuring alerts.
 
 ## Reporting vulnerabilities
 
