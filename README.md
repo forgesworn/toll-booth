@@ -7,14 +7,16 @@
 [![Nostr](https://img.shields.io/badge/Nostr-Zap%20me-purple)](https://primal.net/p/npub1mgvlrnf5hm9yf0n5mf9nqmvarhvxkc6remu5ec3vf8r0txqkuk7su0e7q2)
 [![npm](https://img.shields.io/npm/v/@forgesworn/toll-booth)](https://www.npmjs.com/package/@forgesworn/toll-booth)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-blue)](https://www.typescriptlang.org/)
-[![Node](https://img.shields.io/badge/Node-%3E%3D22-green)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/Node-%3E%3D22.13-green)](https://nodejs.org/)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/TheCryptoDonkey?logo=githubsponsors&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/TheCryptoDonkey)
 
 **Make any API payable.** HTTP 402 middleware for TypeScript services and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash bearer notes and x402 payments with Express, Hono, Deno, Bun or Cloudflare Workers.
 
 [Website and interactive demo](https://forgesworn.github.io/toll-booth/) · [Quick start](https://forgesworn.github.io/toll-booth/docs/quickstart.html) · [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.html) · [Agent guide](https://forgesworn.github.io/toll-booth/docs/agent-integration.html) · [llms.txt](https://forgesworn.github.io/toll-booth/llms.txt)
 
-**Needs:** Node.js 22.13+ (also Deno, Bun, Workers). The internet and a payment backend you run or use: Lightning, or Cashu or x402 instead. The demo uses a mock backend.
+**Runtime** — The default SQLite store requires [Node-API 10](https://nodejs.org/api/n-api.html#node-api-version-matrix) on Node.js. Use 22.14 or later in the 22.x series, or 23.6 or later. The in-memory demo works on Node.js 22.13+. The package also supports Deno, Bun and Workers.
+
+For live payments, connect to a Lightning backend you run or use, or accept Cashu or x402. The demo uses a mock backend.
 
 ![toll-booth demo](demo/toll-booth-demo.gif)
 

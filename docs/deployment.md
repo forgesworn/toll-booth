@@ -1,8 +1,8 @@
 # Deployment Guide
 
-toll-booth supports Node.js 22 and newer, alongside the documented Bun, Deno
-and edge-runtime adapters. This guide covers common deployment patterns, from
-Docker Compose to serverless edge functions.
+For the default SQLite store on Node.js, use 22.14 or later in the 22.x
+series, or 23.6 or later. The driver requires Node-API 10. This guide also
+covers Bun, Deno and edge-runtime adapters.
 
 ## Deployment architecture
 

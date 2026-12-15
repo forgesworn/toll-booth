@@ -2,6 +2,8 @@
 
 ## Before accepting payments
 
+If `doctor` reports `FAIL storage` with SQLite, check `node -p process.versions.napi`. The driver needs Node-API 10 or later. Use Node.js 22.14 or later in the 22.x series, or 23.6 or later. Keep the original ledger and repeat the check after upgrading.
+
 Run `npx @forgesworn/toll-booth doctor ./booth.config.mjs` with a trusted local module that exports the options you pass to `new Booth()` as its default export. The CLI executes that module. Keep keys in the environment. For example, this configuration accepts LNURLcash from a mint you choose.
 
 ```js

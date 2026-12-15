@@ -48,7 +48,7 @@ for (const asset of ['site.css','site.js','mark.svg','openapi.json']) cpSync('we
 cpSync('social-preview.png', out + 'social-preview.png')
 const entries = pages.map(p => '- [' + p.title + '](' + url(p.path + '.md') + ')').join('\n')
 const brief = '# toll-booth\n\n> ' + pkg.description + '\n\n' +
-  'Install `npm install @forgesworn/toll-booth` (ESM, Node.js 22.13+). Try `npx @forgesworn/toll-booth demo` locally with simulated payments.\n\n' +
+  'Install `npm install @forgesworn/toll-booth` (ESM). Default SQLite storage needs Node.js 22.14 or later in the 22.x series, or 23.6 or later. Try `npx @forgesworn/toll-booth demo` on Node.js 22.13+ with simulated payments and in-memory storage.\n\n' +
   JSON.parse(read('context7.json')).rules.map(rule => '- ' + rule).join('\n') +
   '\n\n[Current release](' + npm + ') · [Documentation](' + url('docs.html') + ') · [Source](' + repo + ')\n'
 const index = brief + '\n## Guides and reference\n\n' + entries +
