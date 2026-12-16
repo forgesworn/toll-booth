@@ -139,7 +139,7 @@
     "@cashu/cashu-ts": "4.14.1",
     "@forgesworn/nwc-kit": "0.1.9",
     "@forgesworn/qr": "0.3.17",
-    "@lnurlcash/kit": "0.22.0",
+    "@lnurlcash/kit": "0.21.2",
     "@scure/base": "2.5.1",
     "better-sqlite3": "^13.0.2",
     "farrier-kit": "1.1.4",
