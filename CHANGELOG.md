@@ -1,3 +1,11 @@
+## 7.1.0 (2026-12-16)
+
+### Features
+
+- keep payment diagnostics private, add x402 reconciliation and check SQLite compatibility (#154)
+
+
+
 ## 7.0.0 (2026-12-14)
 
 ### Breaking Changes
