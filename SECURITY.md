@@ -43,8 +43,9 @@ toll-booth is L402 middleware that creates Lightning invoices, issues macaroon t
 
 ### Error Handling
 
-- Backend error messages are truncated to 200 characters to prevent information leakage.
-- Client-facing error responses use generic messages; details are logged server-side only.
+The middleware uses fixed diagnostic messages for payment failures. It omits exception text, provider responses, mint hosts, payment identifiers, amounts and balances. The browser payment page also omits wallet and tier selection exceptions from console messages.
+
+Direct backend calls and custom rails can still throw errors containing provider details. Avoid logging raw exceptions or callback payloads. See [diagnostics and reconciliation](docs/operations.md#diagnostics-and-reconciliation).
 
 ### SQL Injection
 
@@ -52,7 +53,7 @@ All database queries use parameterised prepared statements. No dynamic SQL const
 
 ## No Telemetry
 
-toll-booth does not phone home, collect analytics, or send data to any service other than the configured Lightning backend and upstream API.
+toll-booth sends no telemetry to ForgeSworn. The operator selects the upstream API, payment providers and storage. Local counters, the payment ledger and any callbacks configured by the operator are separate from console diagnostics. Check proxy, application and provider logging independently.
 
 ## Reporting a Vulnerability
 

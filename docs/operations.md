@@ -2,6 +2,8 @@
 
 ## Before accepting payments
 
+If `doctor` reports `FAIL storage` with SQLite, check `node -p process.versions.napi`. The driver needs Node-API 10 or later. Use Node.js 22.14 or later in the 22.x series, or 23.6 or later. Keep the original ledger and repeat the check after upgrading.
+
 Run `npx @forgesworn/toll-booth doctor ./booth.config.mjs` with a trusted local module that exports the options you pass to `new Booth()` as its default export. The CLI executes that module. Keep keys in the environment. For example, this configuration accepts LNURLcash from a mint you choose.
 
 ```js
@@ -19,6 +21,16 @@ export default {
 Supply your own `saveNote` function that stores replacement notes securely. The operator must retain the replacement even if the request fails after rotation. Do not log bearer notes.
 
 The command checks configuration, prices, storage access and configured LNURLcash mint names. For Lightning it performs a read-only health check or a lookup of a random invoice. It never creates an invoice or spends funds. A passing probe does not establish channel liquidity, mint availability or suitability for live payments. A failing check exits with status 1.
+
+## Diagnostics and reconciliation
+
+Payment failures produce fixed console messages. Ordinary charges and balance adjustments are quiet. The middleware does not print payment hashes, transaction references, mint hosts, amounts, balances or raw errors. Setting `TOLL_BOOTH_DEBUG` enables a generic LNURLcash refusal message. The local CLI demo prints simulated credentials for testing.
+
+- If a swap or note rotation succeeds and crediting fails, check the records saved by `onProofsReceived` or `onNoteReceived` against the ledger. A separate handover warning means the callback itself failed and the replacement value may be lost.
+- If x402 reports settlement and local processing throws, the credit may already have committed. Check the facilitator and local ledger before taking further action. The console no longer includes the transaction hash. To receive it privately, set `x402.onCreditFailure` to a function accepting `{ txHash }`. This optional callback runs without waiting for completion. It can signal a need for reconciliation but cannot guarantee durable delivery.
+- A payment handling error can occur after funds move. Do not ask the payer to pay again until you have reconciled the outcome. Hono now handles engine and completion exceptions with a generic, non-cacheable 500 response. The replacement response retains the CORS policy and `Vary` but discards other existing response headers, including cookies. Apply any additional headers required on errors in outer middleware after `next()`. Errors in your own downstream handlers remain under your application's control.
+
+Keep the financial records needed for reconciliation in your own storage. Event callbacks, application logs, reverse proxies and payment providers have their own data handling policies. Check which details they retain, including URL paths and query strings. If you match alerts on console text, update them for these messages.
 
 ## Local development
 

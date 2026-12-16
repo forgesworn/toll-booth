@@ -1,4 +1,5 @@
 // src/adapters/web-standard.ts
+import { report } from '../core/diagnostics.js'
 import { completeResponse } from './complete-response.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
 import type { CreateInvoiceDeps } from '../core/create-invoice.js'
@@ -198,10 +199,9 @@ export function createWebStandardMiddleware(
         body: req.body,
         tier: url.searchParams.get('tier') ?? req.headers.get('x-toll-tier') ?? undefined,
       })
-    } catch (err) {
-      // A rail can fail after taking payment; it logs the details. Answer with
-      // a server error, never a fresh offer, and keep the message out of the log.
-      console.error('[toll-booth] Payment handling failed:', err instanceof Error ? err.constructor.name : typeof err)
+    } catch {
+      // The rail may have taken payment. Never issue a fresh offer here.
+      report('payment')
       return Response.json(
         { error: 'Payment could not be completed' },
         { status: 500, headers: applyNoStoreHeaders(new Headers(extraHeaders)) },
@@ -235,7 +235,7 @@ export function createWebStandardMiddleware(
           )
         }
         if (!(err instanceof TypeError)) {
-          console.error('[toll-booth] Unexpected error in middleware:', err instanceof Error ? err.message : err)
+          report('upstream')
         }
         return Response.json(
           { error: 'Upstream unavailable' },

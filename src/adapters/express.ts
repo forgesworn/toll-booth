@@ -1,4 +1,5 @@
 // src/adapters/express.ts
+import { report } from '../core/diagnostics.js'
 import type { Request, Response, NextFunction, RequestHandler } from 'express'
 import { completeResponse } from './complete-response.js'
 import type { TollBoothEngine } from '../core/toll-booth.js'
@@ -175,10 +176,9 @@ export function createExpressMiddleware(
           ip,
           tier,
         })
-      } catch (err) {
-        // A rail can fail after taking payment; it logs the details. Answer with
-        // a server error, never a fresh offer, and keep the message out of the log.
-        console.error('[toll-booth] Payment handling failed:', err instanceof Error ? err.constructor.name : typeof err)
+      } catch {
+        // The rail may have taken payment. Never issue a fresh offer here.
+        report('payment')
         setSensitiveHeaders(res)
         res.status(500).json({ error: 'Payment could not be completed' })
         return
@@ -262,7 +262,7 @@ export function createExpressMiddleware(
       } else if (err instanceof DOMException && err.name === 'AbortError') {
         res.status(504).json({ error: 'Upstream request aborted' })
       } else {
-        console.error('[toll-booth] Unexpected error in middleware:', err instanceof Error ? err.message : err)
+        report('upstream')
         res.status(502).json({ error: 'Upstream unavailable' })
       }
     }

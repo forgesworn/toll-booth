@@ -226,8 +226,8 @@ function clientScript(): string {
       await window.webln.enable();
       var invoice = document.getElementById('invoice-str').textContent;
       await window.webln.sendPayment(invoice);
-    } catch(e) {
-      console.error('WebLN payment failed:', e);
+    } catch {
+      console.error('WebLN payment failed');
     }
   };
 
@@ -281,7 +281,7 @@ function clientScript(): string {
           .catch(function(){});
       }, 3000);
     })
-    .catch(function(e){ console.error('Tier selection failed:', e) });
+    .catch(function(){ console.error('Tier selection failed') });
   };
 
   window.showCashu = function(){

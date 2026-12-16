@@ -18,6 +18,8 @@ The `Booth` constructor accepts a config object with `adapter` plus all `BoothCo
 
 ### Storage
 
+The default store and `sqliteStorage()` require [Node-API 10](https://nodejs.org/api/n-api.html#node-api-version-matrix) on Node.js. Use 22.14 or later in the 22.x series, or 23.6 or later. This includes SQLite with `dbPath: ':memory:'`. On older Node runtimes, SQLite fails before opening the database. The booth never switches storage automatically. An explicit `memoryStorage()` works on Node.js 22.13+ and loses its balances on restart.
+
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `dbPath` | `string` | `./toll-booth.db` | SQLite database file path. Mutually exclusive with `storage`. |

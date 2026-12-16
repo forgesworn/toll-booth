@@ -243,11 +243,14 @@ describe('X402Rail', () => {
       expect(storage.isSettled(txHash)).toBe(true)
     })
 
-    it('logs the transaction and rethrows when crediting fails after settlement', async () => {
+    it('keeps the transaction reference in the opt-in callback when crediting fails', async () => {
+      const onCreditFailure = vi.fn().mockRejectedValue(new Error('private callback detail'))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const storage = memoryStorage()
       storage.settleWithCredit = () => { throw new Error('disk I/O error') }
       const error = vi.spyOn(console, 'error').mockImplementation(() => {})
       const rail = createX402Rail({
+        onCreditFailure,
         receiverAddress,
         network: 'base',
         facilitator: mockFacilitator(),
@@ -261,20 +264,25 @@ describe('X402Rail', () => {
       await expect(rail.verify(makeRequest({ 'x-payment': payload }), { usd: 500 })).rejects.toThrow('disk I/O error')
 
       expect(error).toHaveBeenCalledOnce()
-      expect(String(error.mock.calls[0][0])).toContain(`transaction ${txHash} settled but could not be credited`)
+      expect(error.mock.calls).toEqual([['[toll-booth] x402: settlement reported. Reconcile the local credit.']])
+      expect(onCreditFailure).toHaveBeenCalledExactlyOnceWith({ txHash })
+      await vi.waitFor(() => expect(warn.mock.calls).toEqual([['[toll-booth] Event observer failed']]))
+      warn.mockRestore()
       error.mockRestore()
     })
 
     it('stays quiet when the facilitator itself fails', async () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {})
       const facilitator: X402Facilitator = { verify: vi.fn().mockRejectedValue(new Error('network down')) }
-      const rail = createX402Rail({ receiverAddress, network: 'base', facilitator, creditMode: true, storage: memoryStorage() })
+      const onCreditFailure = vi.fn()
+      const rail = createX402Rail({ receiverAddress, network: 'base', facilitator, onCreditFailure, creditMode: true, storage: memoryStorage() })
 
       const payload = JSON.stringify({
         signature: 'sig', sender: '0xs', amount: 500, network: 'base', nonce: 'n1',
       })
       expect((await rail.verify(makeRequest({ 'x-payment': payload }), { usd: 500 })).authenticated).toBe(false)
       expect(error).not.toHaveBeenCalled()
+      expect(onCreditFailure).not.toHaveBeenCalled()
       error.mockRestore()
     })
 
@@ -549,7 +557,7 @@ describe('X402Rail empty txHash (reusable payment)', () => {
     })
 
     await expect(engine.handle(makeRequest({ 'payment-signature': encodeV2Payment() }))).rejects.toThrow('disk I/O error')
-    expect(error).toHaveBeenCalledOnce()
+    expect(error.mock.calls).toEqual([['[toll-booth] x402: settlement reported. Reconcile the local credit.']])
     error.mockRestore()
   })
 

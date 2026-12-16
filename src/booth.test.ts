@@ -480,6 +480,33 @@ describe('Booth', () => {
       }
     })
 
+    it('reports failed recovery without the storage exception or payment details', async () => {
+      const storage = memoryStorage()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const pending = vi.spyOn(storage, 'pendingClaims').mockImplementationOnce(() => {
+        throw new Error('private storage message')
+      })
+      const booth = new Booth({
+        adapter: 'web-standard', pricing: {}, upstream: 'http://localhost', storage,
+        rootKey: randomBytes(32).toString('hex'), redeemCashu: async () => 1,
+      })
+      try {
+        await vi.waitFor(() => expect(pending).toHaveBeenCalled())
+        const hash = 'c'.repeat(64)
+        storage.storeInvoice(hash, '', 1000, 'mac', 'status')
+        storage.claimForRedeem(hash, 'cashuA...', -1)
+        expect(await booth.recoverPendingClaims(async () => 1500)).toBe(0)
+        expect(storage.isSettled(hash)).toBe(false)
+        expect(warn.mock.calls).toEqual([
+          ['[toll-booth] Cashu recovery failed'],
+          ['[toll-booth] Cashu recovery rejected an overpayment'],
+        ])
+      } finally {
+        booth.close()
+        warn.mockRestore()
+      }
+    })
+
     it('recoverPendingClaims retries unsettled claims on startup', async () => {
       const redeemCashu = vi.fn().mockResolvedValue(500)
       const storage = memoryStorage()

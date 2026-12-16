@@ -13,6 +13,19 @@ function createDeps(overrides?: Partial<CashuRedeemDeps>): CashuRedeemDeps {
 }
 
 describe('handleCashuRedeem', () => {
+  it('keeps storage error codes and messages out of diagnostics', async () => {
+    const deps = createDeps()
+    deps.storage.getInvoiceForStatus = () => {
+      throw Object.assign(new Error('private storage detail'), { code: 'private error code' })
+    }
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const result = await handleCashuRedeem(deps, { token: 'token', paymentHash: 'a'.repeat(64), statusToken: 'status' })
+      expect(result).toEqual({ success: false, error: 'Cashu redemption failed', status: 500 })
+      expect(error.mock.calls).toEqual([['[toll-booth] Cashu redemption failed']])
+    } finally { error.mockRestore() }
+  })
+
   it('returns 400 for missing fields', async () => {
     const deps = createDeps()
     const result = await handleCashuRedeem(deps, { token: '', paymentHash: '', statusToken: '' })

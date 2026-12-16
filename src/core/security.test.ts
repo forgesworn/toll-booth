@@ -815,7 +815,7 @@ describe('Cashu redeem rejects overpayment', () => {
       if (result.success) {
         expect(result.credited).toBe(500)
       }
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('amount mismatch'))
+      expect(warn.mock.calls).toEqual([['[toll-booth] Cashu redeem amount mismatch']])
     } finally {
       warn.mockRestore()
     }

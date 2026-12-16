@@ -7,14 +7,16 @@
 [![Nostr](https://img.shields.io/badge/Nostr-Zap%20me-purple)](https://primal.net/p/npub1mgvlrnf5hm9yf0n5mf9nqmvarhvxkc6remu5ec3vf8r0txqkuk7su0e7q2)
 [![npm](https://img.shields.io/npm/v/@forgesworn/toll-booth)](https://www.npmjs.com/package/@forgesworn/toll-booth)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-blue)](https://www.typescriptlang.org/)
-[![Node](https://img.shields.io/badge/Node-%3E%3D22-green)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/Node-%3E%3D22.13-green)](https://nodejs.org/)
 [![GitHub Sponsors](https://img.shields.io/github/sponsors/TheCryptoDonkey?logo=githubsponsors&color=ea4aaa&label=Sponsor)](https://github.com/sponsors/TheCryptoDonkey)
 
 **Make any API payable.** HTTP 402 middleware for TypeScript services and AI agents. Accept Lightning (L402 and MPP), Cashu, LNURLcash bearer notes and x402 payments with Express, Hono, Deno, Bun or Cloudflare Workers.
 
 [Website and interactive demo](https://forgesworn.github.io/toll-booth/) · [Quick start](https://forgesworn.github.io/toll-booth/docs/quickstart.html) · [LNURLcash](https://forgesworn.github.io/toll-booth/payments/lnurlcash.html) · [Agent guide](https://forgesworn.github.io/toll-booth/docs/agent-integration.html) · [llms.txt](https://forgesworn.github.io/toll-booth/llms.txt)
 
-**Needs:** Node.js 22.13+ (also Deno, Bun, Workers). The internet and a payment backend you run or use: Lightning, or Cashu or x402 instead. The demo uses a mock backend.
+**Runtime** — The default SQLite store requires [Node-API 10](https://nodejs.org/api/n-api.html#node-api-version-matrix) on Node.js. Use 22.14 or later in the 22.x series, or 23.6 or later. The in-memory demo works on Node.js 22.13+. The package also supports Deno, Bun and Workers.
+
+For live payments, connect to a Lightning backend you run or use, or accept Cashu or x402. The demo uses a mock backend.
 
 ![toll-booth demo](demo/toll-booth-demo.gif)
 
@@ -135,8 +137,8 @@ curl -H "Authorization: L402 <macaroon>:<preimage>" http://localhost:3000/api/jo
 - **x402 stablecoin payments** - [quote exact USDC in atomic units](docs/site/payments/x402.md) and connect a facilitator for verification and settlement.
 - **Cashu-only mode** - no Lightning node required; ideal for serverless and edge deployments
 - **Credit system** - pre-paid balance with volume discount tiers
-- **Free tier** - configurable daily allowance (IP-hashed, no PII stored)
-- **Privacy by design** - no personal data collected or stored; IP addresses are one-way hashed with a daily-rotating salt before any processing
+- **Free tier** - configurable daily allowance per IP hash
+- **Privacy by design** - no phone-home telemetry. Rate limits use keyed daily IP hashes. Middleware diagnostics omit payment identifiers, amounts and backend messages.
 - **Self-service payment page** - QR codes, tier selector, wallet adapter buttons
 - **SQLite persistence** - WAL mode, automatic invoice expiry pruning
 - **Three framework adapters** - Express, Web Standard (Deno/Bun/Workers), and Hono
@@ -589,36 +591,25 @@ This is the L402 flow. The other rails (xcashu, LNURLcash, x402 and IETF Payment
 
 ## Event hooks
 
-Three optional callbacks let you observe the payment lifecycle without modifying the core flow:
+Three optional callbacks let you count events locally without recording individual payments.
 
 ```typescript
+const counts = { payments: 0, requests: 0, challenges: 0 }
 const booth = new Booth({
   adapter: 'express',
   backend: phoenixdBackend({ url: 'http://localhost:9740', password: process.env.PHOENIXD_PASSWORD! }),
   pricing: { '/api/resource': 10 },
   upstream: 'http://localhost:8080',
 
-  // Fired once per payment hash on first successful authentication
-  onPayment: (event) => {
-    console.log(`Received ${event.amount} ${event.currency} via ${event.rail} (${event.paymentHash})`)
-    // event: { timestamp, paymentHash, amountSats, currency, rail }
-  },
-
-  // Fired on every authenticated or free-tier request
-  onRequest: (event) => {
-    console.log(`${event.endpoint} -${event.amount ?? event.satsDeducted} ${event.currency ?? 'sat'}, ${event.remainingBalance} remaining`)
-    // event: { timestamp, endpoint, satsDeducted, remainingBalance, latencyMs, authenticated, currency, tier }
-  },
-
-  // Fired when a 402 payment challenge is issued
-  onChallenge: (event) => {
-    console.log(`Challenged ${event.endpoint} for ${event.amountSats} sats`)
-    // event: { timestamp, endpoint, amountSats }
-  },
+  onPayment: () => { counts.payments++ },
+  onRequest: () => { counts.requests++ },
+  onChallenge: () => { counts.challenges++ },
 })
 ```
 
-Use these for logging, analytics, webhook dispatch, or feeding a metrics pipeline. They fire synchronously in the request path, so keep them fast. A thrown error or rejected promise produces a warning and leaves the payment flow intact. For Hono, these same callbacks are available in the `createTollBooth()` engine config.
+These callbacks run in the request path. Keep them fast. A thrown error or rejected promise produces a generic warning and leaves the payment flow intact. Hono users can supply the same callbacks to `createTollBooth()`.
+
+The [exported event types](src/types.ts) are `PaymentEvent`, `RequestEvent` and `ChallengeEvent`. Payloads can contain payment hashes, balances and request paths. Prefer aggregate counts and keep any reconciliation records in operator-controlled storage. See [operator diagnostics](docs/operations.md#diagnostics-and-reconciliation) for failure handling.
 
 ---
 

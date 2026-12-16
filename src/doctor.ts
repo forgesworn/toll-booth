@@ -1,10 +1,12 @@
 import { accessSync, constants, existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import Database from 'better-sqlite3'
 import { Booth, type BoothOptions } from './booth.js'
 import { checkBackend } from './backends/failover.js'
 import { isTieredPricing, normalisePricing } from './core/payment-rail.js'
+import { memoryStorage } from './storage/memory.js'
+import { sqliteStorage } from './storage/sqlite.js'
+import { openSqlite } from './storage/sqlite-runtime.js'
 
 export interface Check {
   name: string
@@ -23,7 +25,9 @@ export async function doctor(config: BoothOptions): Promise<Check[]> {
     if (!['web-standard', 'express'].includes(config.adapter)) return false
     if (!['http:', 'https:'].includes(new URL(config.upstream).protocol)) return false
     if (!config.rootKey || (config.persistStats && config.storage && !config.storage.usageStore)) return false
-    const booth = new Booth({ ...config, storage: undefined, dbPath: ':memory:' })
+    // Storage capabilities are checked separately. Never open SQLite just
+    // to validate an operator's custom store or run recovery on that store.
+    const booth = new Booth({ ...config, storage: memoryStorage(), dbPath: undefined, persistStats: false })
     booth.close()
     return true
   })
@@ -48,12 +52,14 @@ export async function doctor(config: BoothOptions): Promise<Check[]> {
   })
   await check('storage', () => {
     if (config.storage) return Number.isFinite(config.storage.balance('0'.repeat(64)))
+    // Exercise the SQLite driver on an isolated database even for a new path.
+    sqliteStorage().close()
     if (config.dbPath === ':memory:') return true
     const path = resolve(config.dbPath ?? 'toll-booth.db')
     accessSync(dirname(path), constants.W_OK)
     if (!existsSync(path)) return true
     accessSync(path, constants.R_OK | constants.W_OK)
-    const db = new Database(path, { readonly: true, fileMustExist: true })
+    const db = openSqlite(path, { readonly: true, fileMustExist: true })
     try { return db.pragma('quick_check', { simple: true }) === 'ok' } finally { db.close() }
   })
   if (config.backend) await check('lightning', () => checkBackend(config.backend!))

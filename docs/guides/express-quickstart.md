@@ -6,7 +6,7 @@ An Express API that charges 10 sats per request via Lightning. Free tier include
 
 ## Prerequisites
 
-- Node.js 22+
+- Node.js 22.14 or later in the 22.x series, or 23.6 or later for SQLite
 - A Lightning backend ([Phoenixd](https://phoenix.acinq.co/server) recommended), or skip it and use a mock for testing
 
 ## Install

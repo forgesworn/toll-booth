@@ -1,6 +1,6 @@
 # TypeScript API reference
 
-Install `@forgesworn/toll-booth` as an ES module. Use Node.js 22.13 or later for the Node examples. The package ships declarations. See the [export list](https://github.com/forgesworn/toll-booth/blob/main/src/index.ts) for the complete TypeScript surface.
+Install `@forgesworn/toll-booth` as an ES module. The default SQLite store needs Node.js 22.14 or later in the 22.x series, or 23.6 or later. The in-memory example works on Node.js 22.13+. The package ships declarations. See the [export list](https://github.com/forgesworn/toll-booth/blob/main/src/index.ts) for the complete TypeScript surface.
 
 ## Create and mount a booth
 

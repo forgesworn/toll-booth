@@ -1,3 +1,5 @@
+import { report } from './diagnostics.js'
+import { observe } from './observe.js'
 import { createHash, randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { TollBoothRequest } from './types.js'
@@ -151,12 +153,11 @@ export function createX402Rail(config: X402RailConfig): PaymentRail {
           }), 'Cache-Control': 'private, no-store' } }),
         }
       } catch (error) {
-        // A failure after settlement leaves a payment on-chain that this booth
-        // did not credit. Log the hash (public, validated above) and rethrow:
-        // a server error, not a fresh offer that would invite the client to pay again.
+        // A write may have committed before a later read failed. Keep the
+        // reference available to the operator, out of the default log.
         if (settledTx) {
-          const name = error instanceof Error ? error.constructor.name : typeof error
-          console.error(`[toll-booth] x402: transaction ${settledTx} settled but could not be credited (${name})`)
+          report('x402Credit')
+          observe(config.onCreditFailure, { txHash: settledTx })
           throw error
         }
         return FAIL

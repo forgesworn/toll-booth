@@ -15,7 +15,7 @@ npm test            # vitest (unit tests)
 npm run typecheck   # tsc --noEmit
 ```
 
-Node 22+ is required, and the project builds with TypeScript 6. The project is ESM-only (`"type": "module"`).
+Use Node.js 22.14 or later in the 22.x series, or Node.js 24 to match CI. The SQLite tests require Node-API 10. The project builds with TypeScript 6 and is ESM-only (`"type": "module"`).
 
 ## Project structure
 

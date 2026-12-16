@@ -1,6 +1,6 @@
 // src/storage/sqlite.ts
 import { timingSafeEqual } from 'node:crypto'
-import Database from 'better-sqlite3'
+import { openSqlite } from './sqlite-runtime.js'
 import type { ReceiptRecord } from '../core/receipts.js'
 import type { Currency } from '../core/payment-rail.js'
 import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, Session } from './interface.js'
@@ -12,7 +12,7 @@ export interface SqliteStorageConfig {
 }
 
 export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
-  const db = new Database(config?.path ?? ':memory:')
+  const db = openSqlite(config?.path ?? ':memory:')
   db.pragma('journal_mode = WAL')
 
   db.exec(`
