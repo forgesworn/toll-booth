@@ -1,4 +1,4 @@
-import { tryDecodeBolt11, verifyInvoiceCommitment, verifyPreimage } from 'farrier-kit'
+import { verifyInvoiceCommitment, verifyPreimage } from 'farrier-kit'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 
@@ -9,8 +9,8 @@ export interface BTCPayConfig {
   storeId: string
   /**
    * Greenfield API key for the store. Needs `btcpay.store.cancreatelightninginvoice`
-   * and `btcpay.store.canviewlightninginvoice`; `sendPayment` additionally needs
-   * `btcpay.store.canuselightningnode`.
+   * and `btcpay.store.canviewlightninginvoice`. The backend is receive-only: it
+   * has no `sendPayment`, so the key needs no permission to spend.
    */
   apiKey: string
   /** Invoice expiry in seconds (default: 3600) */
@@ -61,8 +61,7 @@ export function btcpayBackend(config: BTCPayConfig): LightningBackend {
       })
 
       if (!res.ok) {
-        const text = await res.text().catch(() => '')
-        throw new Error(`BTCPay createInvoice failed (${res.status}): ${text.slice(0, 200)}`)
+        throw new Error(`BTCPay createInvoice failed (HTTP ${res.status})`)
       }
 
       const data = await res.json() as { BOLT11: string; paymentHash?: string }
@@ -93,7 +92,7 @@ export function btcpayBackend(config: BTCPayConfig): LightningBackend {
       if (res.status === 404 && text.includes('invoice-not-found')) return { paid: false }
 
       if (!res.ok) {
-        throw new Error(`BTCPay checkInvoice failed (${res.status}): ${text.slice(0, 200)}`)
+        throw new Error(`BTCPay checkInvoice failed (HTTP ${res.status})`)
       }
 
       const data = await res.json() as { status: 'Unpaid' | 'Paid' | 'Expired'; preimage?: string }
@@ -102,31 +101,6 @@ export function btcpayBackend(config: BTCPayConfig): LightningBackend {
         return { paid: false }
       }
       return { paid: true, preimage: data.preimage }
-    },
-
-    async sendPayment(bolt11: string): Promise<{ preimage: string }> {
-      const decoded = tryDecodeBolt11(bolt11)
-      if (!decoded) throw new Error('BTCPay sendPayment: invalid BOLT-11 invoice')
-      const res = await fetch(`${baseUrl}/invoices/pay`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ BOLT11: bolt11 }),
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => '')
-        throw new Error(`BTCPay sendPayment failed (${res.status}): ${text.slice(0, 200)}`)
-      }
-
-      const data = await res.json() as { status: string; preimage?: string }
-      if (data.status !== 'Complete' || !data.preimage) {
-        throw new Error(`BTCPay sendPayment did not complete (status: ${data.status})`)
-      }
-      if (!verifyPreimage(data.preimage, decoded.paymentHashHex)) {
-        throw new Error('BTCPay sendPayment: node returned a non-settling preimage')
-      }
-      return { preimage: data.preimage }
     },
   }
 }

@@ -121,10 +121,10 @@ describe('btcpayBackend', () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 403,
-        text: async () => '{"code":"missing-permission"}',
+        text: async () => '{"code":"missing-permission","secret":"leak-canary"}',
       })
 
-      await expect(backend.createInvoice(1)).rejects.toThrow(/403/)
+      await expect(backend.createInvoice(1)).rejects.toThrow('BTCPay createInvoice failed (HTTP 403)')
     })
   })
 
@@ -215,10 +215,10 @@ describe('btcpayBackend', () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 401,
-        text: async () => 'Unauthorised',
+        text: async () => 'leak-canary',
       })
 
-      await expect(backend.checkInvoice(VALID_HASH)).rejects.toThrow(/401/)
+      await expect(backend.checkInvoice(VALID_HASH)).rejects.toThrow('BTCPay checkInvoice failed (HTTP 401)')
     })
 
     it('throws on 503 (node unavailable)', async () => {
@@ -233,56 +233,6 @@ describe('btcpayBackend', () => {
 
     it('rejects invalid payment hash', async () => {
       await expect(backend.checkInvoice('not-a-hash')).rejects.toThrow(/Invalid payment hash/)
-    })
-  })
-
-  describe('sendPayment', () => {
-    it('calls POST /lightning/BTC/invoices/pay and returns the preimage', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ status: 'Complete', paymentHash: VALID_HASH, preimage: PREIMAGE }),
-      })
-
-      const result = await backend.sendPayment!(INVOICE)
-
-      const [url, opts] = mockFetch.mock.calls[0]
-      expect(url).toBe(`${BASE}/invoices/pay`)
-      expect(opts.method).toBe('POST')
-      expect(JSON.parse(opts.body)).toEqual({ BOLT11: INVOICE })
-      expect(result.preimage).toBe(PREIMAGE)
-    })
-
-    it('throws when the node returns a preimage that does not settle the invoice', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ status: 'Complete', paymentHash: VALID_HASH, preimage: 'b'.repeat(64) }),
-      })
-
-      await expect(backend.sendPayment!(INVOICE)).rejects.toThrow(/non-settling preimage/)
-    })
-
-    it('rejects an invalid BOLT-11 invoice without calling BTCPay', async () => {
-      await expect(backend.sendPayment!('not-an-invoice')).rejects.toThrow(/invalid BOLT-11/)
-      expect(mockFetch).not.toHaveBeenCalled()
-    })
-
-    it('throws when the payment is still pending', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ status: 'Pending', paymentHash: VALID_HASH }),
-      })
-
-      await expect(backend.sendPayment!(INVOICE)).rejects.toThrow(/Pending/)
-    })
-
-    it('throws on HTTP error', async () => {
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        text: async () => '{"code":"could-not-find-route"}',
-      })
-
-      await expect(backend.sendPayment!(INVOICE)).rejects.toThrow(/400/)
     })
   })
 })

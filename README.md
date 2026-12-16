@@ -436,7 +436,7 @@ Each backend implements the `LightningBackend` interface (`createInvoice` + `che
 | LND | Stable | Industry standard |
 | CLN | Stable | Core Lightning REST API |
 | LNbits | Stable | Any LNbits instance - self-hosted or hosted |
-| BTCPay Server | Beta | Store Lightning node via the Greenfield API, including the internal node |
+| BTCPay Server | Beta | Store Lightning node via the Greenfield API, including the internal node. Receive-only (no refunds) |
 | NWC | Stable | Any Nostr Wallet Connect wallet (Alby Hub, Umbrel, Phoenix, etc.) — E2E encrypted via NIP-44 |
 
 ---
