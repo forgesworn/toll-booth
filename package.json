@@ -158,13 +158,13 @@
     }
   },
   "devDependencies": {
-    "@forgesworn/moneyer": "0.24.0",
+    "@forgesworn/moneyer": "0.23.1",
     "@hono/node-server": "^2.0.12",
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
     "express": "^5.2.1",
     "hono": "^4.12.8",
-    "lnurlcash-conformance": "0.19.0",
+    "lnurlcash-conformance": "0.16.2",
     "lnurlcash-conformance-0-13": "npm:lnurlcash-conformance@0.13.1",
     "marked": "17.0.5",
     "moneyer-legacy": "npm:@forgesworn/moneyer@0.3.1",
