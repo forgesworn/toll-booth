@@ -20,6 +20,9 @@ try {
   for (const file of ['server.ts', 'server.test.ts']) copyFileSync('examples/bun-api/' + file, join(dir, file))
   execFileSync('bun', ['test', 'server.test.ts'], opts)
   execFileSync(process.execPath, ['verify.mjs', resolve('node_modules/typescript/bin/tsc')], opts)
+  const logging = mkdtempSync(join(dir, 'logging-'))
+  for (const file of ['server.mjs', 'logging.test.mjs']) copyFileSync('examples/structured-logging/' + file, join(logging, file))
+  execFileSync(process.execPath, ['--test', 'logging.test.mjs'], { ...opts, cwd: logging })
   // Install independent clients after checking the package on its own.
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline',
     '402-mcp@4.6.0', 'mppx@0.22.14', '@x402/core@2.34.0', '@x402/evm@2.34.0',

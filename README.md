@@ -609,6 +609,8 @@ const booth = new Booth({
 })
 ```
 
+The [Express logging example](examples/structured-logging/) emits just an event name and timestamp for each step of a simulated payment.
+
 These callbacks run in the request path. Keep them fast. A thrown error or rejected promise produces a generic warning and leaves the payment flow intact. Hono users can supply the same callbacks to `createTollBooth()`.
 
 The [exported event types](src/types.ts) are `PaymentEvent`, `RequestEvent` and `ChallengeEvent`. Payloads can contain payment hashes, balances and request paths. Prefer aggregate counts and keep any reconciliation records in operator-controlled storage. See [operator diagnostics](docs/operations.md#diagnostics-and-reconciliation) for failure handling.
