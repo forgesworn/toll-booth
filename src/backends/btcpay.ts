@@ -20,6 +20,18 @@ export interface BTCPayConfig {
 }
 
 /**
+ * Parse a response body without letting the parser error through: Node's
+ * `JSON.parse` message can quote the body, and loggers may print `cause` too.
+ */
+async function readJson<T>(res: Response, operation: string): Promise<T> {
+  try {
+    return await res.json() as T
+  } catch {
+    throw new Error(`BTCPay ${operation} returned invalid JSON (HTTP ${res.status})`)
+  }
+}
+
+/**
  * Lightning backend adapter for BTCPay Server.
  *
  * Uses the store Lightning endpoints of the Greenfield API
@@ -64,7 +76,7 @@ export function btcpayBackend(config: BTCPayConfig): LightningBackend {
         throw new Error(`BTCPay createInvoice failed (HTTP ${res.status})`)
       }
 
-      const data = await res.json() as { BOLT11: string; paymentHash?: string }
+      const data = await readJson<{ BOLT11: string; paymentHash?: string }>(res, 'createInvoice')
       if (!data.paymentHash || !PAYMENT_HASH_RE.test(data.paymentHash)) {
         throw new Error('BTCPay createInvoice returned no valid payment hash')
       }
@@ -95,7 +107,7 @@ export function btcpayBackend(config: BTCPayConfig): LightningBackend {
         throw new Error(`BTCPay checkInvoice failed (HTTP ${res.status})`)
       }
 
-      const data = await res.json() as { status: 'Unpaid' | 'Paid' | 'Expired'; preimage?: string }
+      const data = await readJson<{ status: 'Unpaid' | 'Paid' | 'Expired'; preimage?: string }>(res, 'checkInvoice')
       // Only a preimage that hashes to the payment hash proves settlement
       if (data.status !== 'Paid' || !data.preimage || !verifyPreimage(data.preimage, paymentHash)) {
         return { paid: false }

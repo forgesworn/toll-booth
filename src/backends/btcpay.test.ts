@@ -235,4 +235,29 @@ describe('btcpayBackend', () => {
       await expect(backend.checkInvoice('not-a-hash')).rejects.toThrow(/Invalid payment hash/)
     })
   })
+
+  describe('invalid JSON from BTCPay', () => {
+    const canary = '{"secret":"canary"'
+    const badJson = (status: number) => ({
+      ok: true,
+      status,
+      json: async () => JSON.parse(canary),
+    })
+
+    it('createInvoice rejects without leaking the body', async () => {
+      mockFetch.mockResolvedValueOnce(badJson(200))
+      const err = await backend.createInvoice(1).catch((e) => e)
+      expect(err.message).toBe('BTCPay createInvoice returned invalid JSON (HTTP 200)')
+      expect(err.cause).toBeUndefined()
+      expect(String(err.stack)).not.toContain('canary')
+    })
+
+    it('checkInvoice rejects without leaking the body', async () => {
+      mockFetch.mockResolvedValueOnce(badJson(200))
+      const err = await backend.checkInvoice(VALID_HASH).catch((e) => e)
+      expect(err.message).toBe('BTCPay checkInvoice returned invalid JSON (HTTP 200)')
+      expect(err.cause).toBeUndefined()
+      expect(String(err.stack)).not.toContain('canary')
+    })
+  })
 })
