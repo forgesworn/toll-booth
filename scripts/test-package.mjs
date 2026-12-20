@@ -25,9 +25,13 @@ try {
   execFileSync(process.execPath, ['--test', 'logging.test.mjs'], { ...opts, cwd: logging })
   // Install independent clients after checking the package on its own.
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline',
+    '@apidevtools/swagger-parser@13.1.0', 'ajv@8.20.0',
     '402-mcp@4.6.0', 'mppx@0.22.14', '@x402/core@2.34.0', '@x402/evm@2.34.0',
     '@x402/extensions@2.34.0', 'viem@2.58.13'], opts)
   execFileSync(process.execPath, ['interop.mjs'], opts)
+  copyFileSync('docs/openapi.yaml', join(dir, 'openapi.yaml'))
+  copyFileSync('scripts/consumer/openapi.mjs', join(dir, 'openapi.mjs'))
+  execFileSync(process.execPath, ['openapi.mjs'], opts)
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }
