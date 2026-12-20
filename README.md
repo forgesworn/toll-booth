@@ -554,6 +554,8 @@ Includes mock mode for local development (auto-settles invoices, no Lightning no
 
 ## Payment flow
 
+The [OpenAPI 3.1 contract](docs/openapi.yaml) describes the invoice, status and optional Cashu handlers. It uses `/api/resource` to illustrate the L402 challenge and paid retry. Replace that path with your own priced route.
+
 ```mermaid
 sequenceDiagram
     participant C as Client

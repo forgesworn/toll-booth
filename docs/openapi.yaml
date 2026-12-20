@@ -1,0 +1,243 @@
+openapi: 3.1.0
+info:
+  title: Toll Booth payment handlers
+  version: 7.1.0
+  description: |
+    Mount the handlers at the paths below or adjust the paths to match your deployment.
+    The priced resource is illustrative. Its success response belongs to your upstream.
+    The Cashu handler is optional. The operator controls the Lightning backend.
+
+    Treat invoices, payment URLs, tokens, macaroons and settlement proofs as private.
+    Keep them out of access logs, analytics and caches. JSON request bodies are
+    limited to 64 KiB. Request fields use camelCase. Read the exact response keys
+    from each schema.
+paths:
+  /create-invoice:
+    post:
+      operationId: createInvoice
+      summary: Buy credits at a chosen amount or use the configured default
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amountSats:
+                  type: integer
+                  minimum: 1
+                  maximum: 2100000000000000
+                  description: A matching credit tier can award bonus credits.
+                caveats:
+                  type: array
+                  items: { type: string }
+                  description: Extra macaroon restrictions. The payment_hash and credit_balance keys are reserved.
+      responses:
+        '200':
+          description: Invoice and macaroon for a new purchase
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        '400':
+          description: Invalid request or invoice creation failed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /invoice-status/{paymentHash}:
+    get:
+      operationId: invoiceStatus
+      summary: Poll the private payment URL or open the payment page
+      description: Request text/html for the self-service page. Otherwise the handler returns JSON.
+      parameters:
+        - name: paymentHash
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/PaymentHash' }
+        - name: token
+          in: query
+          required: true
+          description: Private lookup token from payment_url. The payment hash alone is insufficient.
+          schema: { $ref: '#/components/schemas/StatusToken' }
+      responses:
+        '200':
+          description: Invoice found, whether paid or unpaid
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paid]
+                properties:
+                  paid: { type: boolean }
+                  preimage:
+                    type: string
+                    description: Lightning preimage when available.
+                  token_suffix:
+                    type: string
+                    description: Use this proof after the colon in the L402 credential when present.
+            text/html:
+              schema: { type: string }
+        '400':
+          description: Malformed payment hash
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: Unknown or expired invoice, or missing or invalid lookup token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+            text/html:
+              schema: { type: string }
+        '502':
+          description: The status handler could not complete the lookup or render the page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+            text/html:
+              schema: { type: string }
+  /cashu-redeem:
+    post:
+      operationId: redeemCashu
+      summary: Settle an existing invoice with Cashu when enabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, paymentHash, statusToken]
+              properties:
+                token:
+                  type: string
+                  minLength: 1
+                  maxLength: 16384
+                  description: Cashu token to redeem.
+                paymentHash: { $ref: '#/components/schemas/PaymentHash' }
+                statusToken: { $ref: '#/components/schemas/StatusToken' }
+      responses:
+        '200':
+          description: Settled. A repeat request adds no further credit.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credited, token_suffix]
+                properties:
+                  credited: { type: integer, minimum: 0 }
+                  token_suffix:
+                    type: string
+                    description: Settlement secret to use with the original macaroon.
+        '202':
+          description: Redemption pending. Wait before checking the same payment again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state, retryAfterMs]
+                properties:
+                  state: { type: string, const: pending }
+                  retryAfterMs: { type: integer, minimum: 0 }
+        '400':
+          description: Invalid request, invoice or status token, or excessive redemption amount
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '500':
+          description: Redemption failed or the callback returned an invalid credit amount
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/resource:
+    get:
+      operationId: getExampleResource
+      summary: Example priced route with L402 enabled
+      description: |
+        Replace this path with a route from your pricing table. Request it without
+        credentials to get an offer. Pay the invoice or redeem Cashu, then retry
+        the original request with the L402 authorisation header.
+      security:
+        - L402: []
+        - {}
+      responses:
+        '200':
+          description: Example upstream success after authorisation or a free allowance
+          headers:
+            X-Credit-Balance:
+              description: Remaining credit for a paid L402 request
+              schema: { type: integer, minimum: 0 }
+        '402':
+          description: Payment required. Other enabled rails may add their own offers.
+          headers:
+            WWW-Authenticate:
+              description: L402 challenge with macaroon and invoice
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, l402]
+                properties:
+                  message: { type: string }
+                  l402:
+                    type: object
+                    required: [scheme, description, invoice, macaroon, payment_hash, amount_sats, payment_url, status_token]
+                    properties:
+                      scheme: { type: string, const: L402 }
+                      description: { type: string }
+                      invoice: { type: string, description: Empty in Cashu-only mode. }
+                      macaroon: { type: string }
+                      payment_hash: { $ref: '#/components/schemas/PaymentHash' }
+                      amount_sats: { type: integer, minimum: 1 }
+                      payment_url: { $ref: '#/components/schemas/PaymentUrl' }
+                      status_token: { $ref: '#/components/schemas/StatusToken' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+components:
+  securitySchemes:
+    L402:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: |
+        Supply the complete value `L402 <macaroon>:<preimage>`.
+        For Cashu, use the returned `token_suffix` in place of the preimage.
+  schemas:
+    PaymentHash:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    StatusToken:
+      type: string
+      minLength: 1
+      maxLength: 128
+      description: Private token from the payment URL or the L402 challenge's status_token.
+    PaymentUrl:
+      type: string
+      description: Relative URL containing the private token query parameter. Resolve against the booth origin.
+    Invoice:
+      type: object
+      required: [bolt11, payment_hash, payment_url, amount_sats, credit_sats, macaroon, qr_svg]
+      properties:
+        bolt11: { type: string, description: Empty in Cashu-only mode. }
+        payment_hash: { $ref: '#/components/schemas/PaymentHash' }
+        payment_url: { $ref: '#/components/schemas/PaymentUrl' }
+        amount_sats: { type: integer, minimum: 1 }
+        credit_sats: { type: integer, minimum: 1 }
+        macaroon: { type: string }
+        qr_svg: { type: string, description: Empty when no QR code is available. }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+  responses:
+    TooLarge:
+      description: Express can reject oversized bodies with 413. Web Standard and Hono return 400.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: The configured limit on pending invoices has been reached
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
