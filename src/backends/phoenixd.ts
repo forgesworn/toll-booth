@@ -1,3 +1,4 @@
+import { backendUrl, requireCredential } from './config.js'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 
@@ -19,7 +20,8 @@ export interface PhoenixdConfig {
  * @see https://phoenix.acinq.co/server/api
  */
 export function phoenixdBackend(config: PhoenixdConfig): LightningBackend {
-  const baseUrl = config.url.replace(/\/$/, '')
+  const baseUrl = backendUrl('phoenixdBackend', config.url)
+  requireCredential('phoenixdBackend', 'password', config.password)
   const authHeader = 'Basic ' + Buffer.from(`:${config.password}`).toString('base64')
   const timeoutMs = config.timeout ?? 30_000
 

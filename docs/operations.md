@@ -2,6 +2,8 @@
 
 ## Before accepting payments
 
+Phoenixd, LND, Core Lightning and LNbits check their settings when you construct the backend, before contacting a node. Supply an absolute HTTP or HTTPS base URL. Reverse proxy paths are supported. Leave credentials, query strings and fragments out of the URL. Set the Phoenixd `password`, Core Lightning `rune` or LNbits `apiKey` separately. For LND, pass `macaroon` as hex-encoded bytes or point `macaroonPath` at a non-empty binary macaroon file.
+
 If `doctor` reports `FAIL storage` with SQLite, check `node -p process.versions.napi`. The driver needs Node-API 10 or later. Use Node.js 22.14 or later in the 22.x series, or 23.6 or later. Keep the original ledger and repeat the check after upgrading.
 
 Run `npx @forgesworn/toll-booth doctor ./booth.config.mjs` with a trusted local module that exports the options you pass to `new Booth()` as its default export. The CLI executes that module. Keep keys in the environment. For example, this configuration accepts LNURLcash from a mint you choose.

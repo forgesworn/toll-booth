@@ -1,3 +1,4 @@
+import { backendUrl } from './config.js'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 import { readFileSync } from 'node:fs'
@@ -13,6 +14,25 @@ export interface LndConfig {
   timeout?: number
 }
 
+function readMacaroon({ macaroon, macaroonPath }: LndConfig): string {
+  if (macaroon) {
+    if (typeof macaroon !== 'string' || !/^(?:[a-f0-9]{2})+$/i.test(macaroon)) {
+      throw new Error('lndBackend: macaroon must be hex-encoded bytes')
+    }
+    return macaroon
+  }
+  if (typeof macaroonPath !== 'string' || !macaroonPath.trim()) {
+    throw new Error('lndBackend: macaroon or macaroonPath is required')
+  }
+  try {
+    const bytes = readFileSync(macaroonPath)
+    if (bytes.length) return bytes.toString('hex')
+  } catch {
+    // File system errors include the operator's path.
+  }
+  throw new Error('lndBackend: macaroonPath must point to a readable, non-empty file')
+}
+
 /**
  * Lightning backend adapter for LND's REST API.
  *
@@ -22,17 +42,10 @@ export interface LndConfig {
  * @see https://lightning.engineering/api-docs/api/lnd/
  */
 export function lndBackend(config: LndConfig): LightningBackend {
-  const baseUrl = config.url.replace(/\/$/, '')
+  const baseUrl = backendUrl('lndBackend', config.url)
   const timeoutMs = config.timeout ?? 30_000
 
-  let macaroonHex: string
-  if (config.macaroon) {
-    macaroonHex = config.macaroon
-  } else if (config.macaroonPath) {
-    macaroonHex = readFileSync(config.macaroonPath).toString('hex')
-  } else {
-    throw new Error('LND backend requires either macaroon (hex) or macaroonPath')
-  }
+  const macaroonHex = readMacaroon(config)
 
   return {
     async healthCheck() {
