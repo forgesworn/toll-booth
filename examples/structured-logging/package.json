@@ -1,0 +1,13 @@
+{
+  "name": "toll-booth-structured-logging",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test logging.test.mjs"
+  },
+  "dependencies": {
+    "@forgesworn/toll-booth": "file:../..",
+    "express": "^5.2.1"
+  }
+}
