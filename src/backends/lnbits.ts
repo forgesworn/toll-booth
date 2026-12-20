@@ -1,3 +1,4 @@
+import { backendUrl, requireCredential } from './config.js'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 
@@ -23,7 +24,8 @@ export interface LNbitsConfig {
  * @see https://lnbits.com/
  */
 export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
-  const baseUrl = config.url.replace(/\/$/, '')
+  const baseUrl = backendUrl('lnbitsBackend', config.url)
+  requireCredential('lnbitsBackend', 'apiKey', config.apiKey)
   const timeoutMs = config.timeout ?? 30_000
   const headers: Record<string, string> = {
     'X-Api-Key': config.apiKey,

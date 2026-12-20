@@ -1,3 +1,4 @@
+import { backendUrl, requireCredential } from './config.js'
 import { randomBytes } from 'node:crypto'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
@@ -23,7 +24,8 @@ export interface ClnConfig {
  * @see https://docs.corelightning.org/docs/rest
  */
 export function clnBackend(config: ClnConfig): LightningBackend {
-  const baseUrl = config.url.replace(/\/$/, '')
+  const baseUrl = backendUrl('clnBackend', config.url)
+  requireCredential('clnBackend', 'rune', config.rune)
   const timeoutMs = config.timeout ?? 30_000
   const headers: Record<string, string> = {
     'Rune': config.rune,
