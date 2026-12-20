@@ -1,0 +1,12 @@
+{
+  "name": "toll-booth-bun-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run server.ts",
+    "test": "bun test server.test.ts"
+  },
+  "dependencies": {
+    "@forgesworn/toll-booth": "file:../.."
+  }
+}

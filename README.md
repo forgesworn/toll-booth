@@ -184,6 +184,8 @@ app.listen(3000)
 
 ### Web Standard (Deno / Bun / Workers)
 
+Try the [Bun JSON API](examples/bun-api/) for a local 402 challenge, simulated payment and paid retry.
+
 ```typescript
 import { Booth, memoryStorage } from '@forgesworn/toll-booth'
 import { lndBackend } from '@forgesworn/toll-booth/backends/lnd'

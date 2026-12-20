@@ -17,6 +17,8 @@ try {
   execFileSync('npm', ['install', '--no-audit', '--no-fund', '--prefer-offline', './' + file,
     'express@5', 'hono@4', '@types/express@5', '@types/node@24', 'esbuild@0.28.1', 'workerd@1.20261210.1'], opts)
   execFileSync(process.execPath, ['site-examples.mjs', resolve('node_modules/typescript/bin/tsc')], opts)
+  for (const file of ['server.ts', 'server.test.ts']) copyFileSync('examples/bun-api/' + file, join(dir, file))
+  execFileSync('bun', ['test', 'server.test.ts'], opts)
   execFileSync(process.execPath, ['verify.mjs', resolve('node_modules/typescript/bin/tsc')], opts)
   // Install independent clients after checking the package on its own.
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline',
