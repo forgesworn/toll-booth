@@ -1,3 +1,11 @@
+## 7.1.1 (2026-12-20)
+
+### Bug Fixes
+
+- validate HTTP Lightning backend settings at startup (#158)
+
+
+
 ## 7.1.0 (2026-12-16)
 
 ### Features
