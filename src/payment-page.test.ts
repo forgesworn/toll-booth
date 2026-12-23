@@ -1305,17 +1305,51 @@ describe('payment page script', () => {
     expect(page.token.match(/issued:secret/g)).toHaveLength(1)
   })
 
-  it.each([
-    ['after', [1, 0]], ['before', [0, 1]],
-  ])('copies the macaroon of a confirmed redemption when an older one answers "pending" %s it', async (_, order) => {
+  it.each(['poll older confirmed', 'poll confirmed older', 'older poll confirmed', 'older confirmed poll', 'confirmed poll older', 'confirmed older poll'].flatMap(order =>
+    [{ credited: 5 }, { credited: 5, token_suffix: 'secret' }].flatMap(answer => [{ state: 'pending' }, {}].map(older => [order, answer, older] as const))))('copies the confirmed macaroon when the answers arrive as "%s" (%j, older %j)', async (order, answer, older) => {
     const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
     await page.redeem()
     await page.redeem()
     await page.tick()
-    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
-    const answers = [[202, { state: 'pending', macaroon: 'older' }], [200, { credited: 5, macaroon: 'confirmed' }]] as const
-    for (const i of order) await page.posts[i].answer(...answers[i])
+    for (const next of order.split(' ')) {
+      if (next === 'poll') await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+      else if (next === 'older') await page.posts[0].answer(202, { ...older, macaroon: 'older' })
+      else await page.posts[1].answer(200, { ...answer, macaroon: 'confirmed' })
+    }
     expect(await page.copyToken()).toBe('confirmed:secret')
+    expect(page.token.match(/confirmed:secret/g)).toHaveLength(1)
+  })
+
+  it('uses the macaroon of the latest pending redemption until one is confirmed', async () => {
+    const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+    await page.redeem()
+    await page.redeem()
+    await page.tick()
+    await page.posts[0].answer(202, { state: 'pending', macaroon: 'first' })
+    await page.posts[1].answer(202, { state: 'pending', macaroon: 'second' })
+    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+    expect(await page.copyToken()).toBe('second:secret')
+  })
+
+  it('ignores the macaroon of a refused redemption', async () => {
+    const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+    await page.redeem()
+    await page.redeem()
+    await page.tick()
+    await page.posts[0].answer(202, { state: 'pending', macaroon: 'pending' })
+    await page.posts[1].answer(400, { error: 'refused', macaroon: 'refused' })
+    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+    expect(await page.copyToken()).toBe('pending:secret')
+  })
+
+  it('keeps the macaroon of the page when a redemption brings another one but no secret', async () => {
+    const page = await openPage()
+    await page.redeem()
+    await page.tick()
+    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+    await page.posts[0].answer(200, { credited: 5, macaroon: 'other' })
+    expect(await page.copyToken()).toBe('bWFjYXJvb24=:secret')
+    expect(page.token).not.toContain('other')
   })
 
   it.each([['other', 'other:secret'], [undefined, 'bWFjYXJvb24=:secret']])('keeps a Lightning token below that of a redemption with macaroon %s', async (macaroon, token) => {
