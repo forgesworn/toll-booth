@@ -168,7 +168,11 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
       expect(await t.send({ creditBothPayments: false })).toMatchObject({ success: false, state: 'pending' })
       storage.extendRecoveryLease(t.paymentHash, -5000)
       if (order === 'preimage first') t.redeem.mockImplementation(async () => { await t.use(t.preimage); return CREDIT })
+      const settle = vi.spyOn(storage, 'settleWithCredit'), second = vi.spyOn(storage, 'settleSecondCredit')
       expect(await t.send()).toMatchObject({ success: true, credited: order === 'preimage first' ? 0 : CREDIT })
+      // Not left to the storage alone, which may be custom
+      expect(settle.mock.lastCall).toEqual([t.paymentHash, CREDIT, expect.any(String)])
+      expect(second).not.toHaveBeenCalled()
       await t.use(t.preimage)
       expect(t.redeem).toHaveBeenCalledTimes(2)
       expect(credited(t.paymentHash, order === 'preimage first' ? 2 : 1)).toBe(CREDIT)
@@ -181,6 +185,34 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
         expect(await t.send({ creditBothPayments })).toMatchObject({ success: false, state: 'pending' })
         storage.extendRecoveryLease(t.paymentHash, -5000)
       }
+      expect(await t.send()).toMatchObject({ success: true, credited: CREDIT })
+      await t.use(t.preimage)
+      expect(credited(t.paymentHash, 1)).toBe(CREDIT)
+    })
+
+    it.each(['redeemed first', 'preimage first'])('is credited once when such an attempt overtook one with the option, %s', async order => {
+      const t = issue(BOTH)
+      t.redeem.mockImplementationOnce(async () => {
+        // This attempt outlives its lease, and another without the option takes over
+        storage.extendRecoveryLease(t.paymentHash, -5000)
+        const redeem = vi.fn(async () => { throw new Error('mint down') })
+        expect(await t.send({ creditBothPayments: false, redeem })).toMatchObject({ success: false, state: 'pending' })
+        expect(redeem).toHaveBeenCalledTimes(1)
+        if (order === 'preimage first') await t.use(t.preimage)
+        return CREDIT
+      })
+      expect(await t.send()).toMatchObject({ success: true, credited: order === 'preimage first' ? 0 : CREDIT })
+      await t.use(t.preimage)
+      expect(credited(t.paymentHash, order === 'preimage first' ? 2 : 1)).toBe(CREDIT)
+    })
+
+    it('is credited once when the cleanup has deleted it but not its invoice', async () => {
+      const t = issue(BOTH)
+      t.redeem.mockRejectedValueOnce(new Error('mint down'))
+      expect(await t.send({ creditBothPayments: false })).toMatchObject({ success: false, state: 'pending' })
+      storage.extendRecoveryLease(t.paymentHash, -5000)
+      expect(storage.pruneStaleRecords(0)).toBe(1)
+      expect(storage.pendingClaims()).toEqual([])
       expect(await t.send()).toMatchObject({ success: true, credited: CREDIT })
       await t.use(t.preimage)
       expect(credited(t.paymentHash, 1)).toBe(CREDIT)
@@ -228,7 +260,10 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
     storage.isSettled = hash => {
       const before = isSettled(hash)
       // As the redemption in another process does it, between the look and the write
-      if (!before) storage.settleWithCredit(hash, CREDIT, hex(), 'sat', 'lightning')
+      if (!before) {
+        storage.claimForRedeem(hash, 'cashuA', -5000, true)
+        storage.settleWithCredit(hash, CREDIT, hex(), 'sat', 'lightning')
+      }
       return before
     }
     for (const requests of [1, 2]) {
@@ -408,6 +443,7 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
     const starts: ((creditBothPayments: boolean) => unknown)[] = [
       creditBothPayments => new Booth({ ...config, ...options, creditBothPayments, adapter: 'web-standard', redeemCashu: after.redeem }).close(),
       creditBothPayments => createTollBooth({ ...config, storage, creditBothPayments }),
+      creditBothPayments => createTollBooth({ ...config, storage, creditBothPayments, rails: [] }),
       creditBothPayments => createL402Rail({ rootKey, storage, defaultAmount: CREDIT, creditBothPayments }),
       creditBothPayments => createExpressCashuHandler({ storage, redeem: after.redeem, creditBothPayments }),
       creditBothPayments => createWebStandardCashuHandler({ storage, redeem: after.redeem, creditBothPayments }),
@@ -453,6 +489,8 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
   describe('storage', () => {
     it.each([['lightning', 'cashu'], ['cashu', 'lightning']] as const)('allows a second credit for %s only, and only once', (allowed, other) => {
       const hash = hex()
+      storage.storeInvoice(hash, 'lnfixture', CREDIT, 'macaroon', hex())
+      storage.claimForRedeem(hash, 'cashuA', 30_000, true)
       expect(storage.settleSecondCredit!(hash, allowed, 7)).toBe(false)
       expect(storage.isSettled(hash)).toBe(false)
       expect(storage.settleWithCredit(hash, 10, 'secret', 'sat', allowed)).toBe(true)
@@ -484,6 +522,37 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
       expect(storage.tryAcquireRecoveryLease(on, 30_000, true)).toEqual(claim(on))
       expect(storage.tryAcquireRecoveryLease(on, 30_000, true)).toBeUndefined()
       expect(pending()).toEqual({ [on]: undefined, [off]: undefined, [omitted]: undefined })
+      // Nothing is known about the claims of an invoice that is not there
+      storage.claimForRedeem(hex(), 'cashuA', -5000, true)
+      expect(storage.pendingClaims().filter(claim => claim.creditBothPayments)).toEqual([])
+    })
+
+    it('allows no second credit unless the stored claim does', () => {
+      const claims: [string, () => void][] = [
+        ['no claim', () => {}],
+        ['a claim without the option', () => { storage.claimForRedeem(hash, 'cashuA', -5000) }],
+        ['a claim taken over without the option', () => {
+          storage.claimForRedeem(hash, 'cashuA', -5000, true)
+          storage.tryAcquireRecoveryLease(hash, 30_000)
+        }],
+        ['a claim that follows a deleted one', () => {
+          storage.claimForRedeem(hash, 'cashuA', -5000, true)
+          expect(storage.pruneStaleRecords(0)).toBe(1)
+          expect(storage.claimForRedeem(hash, 'cashuA', 30_000, true)).toBe(true)
+          expect(storage.pendingClaims().filter(claim => claim.creditBothPayments)).toEqual([])
+        }],
+      ]
+      let hash = ''
+      for (const [name, prepare] of claims) {
+        for (const payment of ['cashu', 'lightning'] as const) {
+          hash = hex()
+          storage.storeInvoice(hash, 'lnfixture', CREDIT, 'macaroon', hex())
+          prepare()
+          expect(storage.settleWithCredit(hash, 10, 'secret', 'sat', payment), name).toBe(true)
+          expect(storage.settleSecondCredit!(hash, payment, 7), name).toBe(false)
+          expect(storage.balance(hash), name).toBe(10)
+        }
+      }
     })
 
     it('allows no second credit unless asked to', () => {
@@ -511,6 +580,7 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
       const after = issue({ both: creditBothPayments }), during = issue({ both: creditBothPayments })
       for (const { paymentHash } of [after, during]) storage.claimForRedeem(paymentHash, 'cashuA', -5000, before)
       const onPayment = vi.fn<(event: PaymentEvent) => void>()
+      const settle = vi.spyOn(storage, 'settleWithCredit')
       const redeemCashu = vi.fn(async (_: string, hash: string) => {
         if (hash === during.paymentHash) { during.node.paid = true; await during.use(during.preimage) }
         return CREDIT
@@ -523,12 +593,33 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
       await settledLog()
       await vi.waitFor(() => expect(storage.isSettled(after.paymentHash) && storage.isSettled(during.paymentHash)).toBe(true))
       await vi.waitFor(() => expect(onPayment).toHaveBeenCalledTimes(both ? 2 : 1))
+      expect(settle.mock.calls.find(([hash]) => hash === after.paymentHash)).toHaveLength(both ? 5 : 3)
       after.node.paid = true
       await after.use(after.preimage)
       const total = both ? 2 * CREDIT : CREDIT
       expect(credited(after.paymentHash, 1)).toBe(total)
       expect(credited(during.paymentHash, 1)).toBe(total)
       expect(await booth.recoverPendingClaims(redeemCashu)).toBe(0)
+    })
+
+    it('leaves a missing secret to the payer who asks for it', async () => {
+      const t = issue()
+      storage.claimForRedeem(t.paymentHash, 'cashuA', -5000)
+      // Settled during the recovery by an older version, which stored no secret
+      const redeemCashu = vi.fn(async () => { storage.settleWithCredit(t.paymentHash, CREDIT); return CREDIT })
+      const booth = new Booth({ ...config, adapter: 'web-standard', storage, redeemCashu, backend: t.backend })
+      booths.push(booth)
+      await vi.waitFor(() => expect(t.backend.checkInvoice).toHaveBeenCalledTimes(1))
+      expect(storage.getSettlementSecret(t.paymentHash)).toBeUndefined()
+
+      const result = await t.send()
+      expect(result).toMatchObject({ success: true, credited: 0, tokenSuffix: expect.stringMatching(/^[0-9a-f]{64}$/) })
+      for (const retry of [false, true]) {
+        const other = issue()
+        if (retry) storage.claimForRedeem(other.paymentHash, 'cashuA', -5000)
+        other.redeem.mockImplementation(async () => { storage.settleWithCredit(other.paymentHash, CREDIT); return CREDIT })
+        expect(await other.send()).toMatchObject({ success: true, credited: 0, tokenSuffix: expect.stringMatching(/^[0-9a-f]{64}$/) })
+      }
     })
 
     it('reports each payment once', async () => {

@@ -42,7 +42,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       amount_sats INTEGER NOT NULL,
       macaroon TEXT NOT NULL,
       status_token TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      claims_kept INTEGER
     )
   `)
 
@@ -110,6 +111,19 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     UPDATE invoices
     SET status_token = lower(hex(randomblob(32)))
     WHERE status_token IS NULL OR status_token = ''
+  `)
+
+  // Migration: add claims_kept column. It is 1 while no claim on the invoice has been deleted.
+  // Earlier versions deleted claims without a trace, so invoices stored by them keep NULL.
+  try {
+    db.exec('ALTER TABLE invoices ADD COLUMN claims_kept INTEGER')
+  } catch {
+    // Column already exists; ignore
+  }
+  // A trigger, so that it also works when an earlier version opens this database and cleans up
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS claim_deleted AFTER DELETE ON claims
+    BEGIN UPDATE invoices SET claims_kept = NULL WHERE payment_hash = OLD.payment_hash; END
   `)
 
   // Migration: add settlement_secret column to older schemas.
@@ -204,8 +218,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   function balanceFor(currency: Currency) { return currency === 'usd' ? stmtBalanceUsd : stmtBalanceSat }
 
   const stmtStoreInvoice = db.prepare(`
-    INSERT OR IGNORE INTO invoices (payment_hash, bolt11, amount_sats, macaroon, status_token, client_ip)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO invoices (payment_hash, bolt11, amount_sats, macaroon, status_token, client_ip, claims_kept)
+    VALUES (?, ?, ?, ?, ?, ?, 1)
   `)
 
   const stmtPendingInvoiceCount = db.prepare(`
@@ -243,10 +257,12 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   )
 
   // second_credit is written with the settlement: the payment that may still be credited, or NULL.
+  // The stored claim decides, because the caller may have lost it to an attempt without the option.
   // It can then change only to 'credited', and never back.
-  const stmtSettleWithSecond = db.prepare(
-    'INSERT OR IGNORE INTO settlements (payment_hash, settlement_secret, second_credit) VALUES (?, ?, ?)'
-  )
+  const stmtSettleWithSecond = db.prepare(`
+    INSERT OR IGNORE INTO settlements (payment_hash, settlement_secret, second_credit)
+    VALUES (@hash, @secret, (SELECT @second FROM claims WHERE payment_hash = @hash AND credit_both = 1))
+  `)
   const stmtHasSecondCredit = db.prepare(
     'SELECT 1 FROM settlements WHERE payment_hash = ? AND second_credit = ?'
   )
@@ -254,9 +270,11 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     "UPDATE settlements SET second_credit = 'credited' WHERE payment_hash = ? AND second_credit = ?"
   )
 
-  const stmtClaim = db.prepare(
-    'INSERT OR IGNORE INTO claims (payment_hash, token, lease_expires_at, credit_both) VALUES (?, ?, ?, ?)'
-  )
+  // An earlier claim that was deleted may have been made without the option, so claims_kept counts too
+  const stmtClaim = db.prepare(`
+    INSERT OR IGNORE INTO claims (payment_hash, token, lease_expires_at, credit_both)
+    VALUES (@hash, @token, @lease, (SELECT 1 FROM invoices WHERE @both AND payment_hash = @hash AND claims_kept = 1))
+  `)
 
   const stmtPendingClaims = db.prepare(`
     SELECT c.payment_hash, c.token, c.claimed_at, c.credit_both
@@ -325,13 +343,13 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     // Another process may have pruned the invoice, and then the payer could not get a token for it
     if (!stmtGetInvoice.get(paymentHash)) return false
     // Try to claim (INSERT OR IGNORE — fails silently if already claimed)
-    const r = stmtClaim.run(paymentHash, token, leaseExpiresAt, creditBothPayments ? 1 : null)
+    const r = stmtClaim.run({ hash: paymentHash, token, lease: leaseExpiresAt, both: creditBothPayments ? 1 : 0 })
     return r.changes > 0
   })
 
   const txnSettleWithCredit = db.transaction((paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat', secondPayment?: SecondPayment) => {
     if (amount < 0) throw new RangeError('settleWithCredit amount must not be negative')
-    const r = stmtSettleWithSecond.run(paymentHash, settlementSecret ?? null, secondPayment ?? null)
+    const r = stmtSettleWithSecond.run({ hash: paymentHash, secret: settlementSecret ?? null, second: secondPayment ?? null })
     if (r.changes > 0) {
       if (currency === 'usd') {
         stmtCreditUsd.run(paymentHash, amount)

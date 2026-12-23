@@ -59,8 +59,10 @@ export interface StorageBackend {
   isSettled(paymentHash: string): boolean
   /**
    * Atomically settle and credit in one operation. Returns true if newly settled, false if already was.
-   * If it settles, and `secondPayment` is given, record in the same transaction that one payment of
-   * that kind may still be credited with `settleSecondCredit`. Otherwise record nothing.
+   * If it settles, `secondPayment` is given, and the stored claim says `creditBothPayments` at that
+   * moment, record in the same transaction that one payment of that kind may still be credited with
+   * `settleSecondCredit`. Otherwise record nothing. Read the claim here and do not rely on the
+   * caller: an attempt without the option may have taken the claim over since.
    */
   settleWithCredit(
     paymentHash: string, amount: number, settlementSecret?: string, currency?: Currency, secondPayment?: SecondPayment,
@@ -83,7 +85,9 @@ export interface StorageBackend {
    * The claim persists across restarts for crash recovery.
    * If several processes share the storage, also return false when the invoice is gone, and
    * check that in the same transaction: another process may prune it just before the claim.
-   * `creditBothPayments` is passed only while that option is on. Store it with the claim.
+   * `creditBothPayments` is passed only while that option is on. Store it with the claim, unless an
+   * unsettled claim on the same invoice was, or may have been, deleted: that one may have been made
+   * without it. This includes every invoice stored before your storage kept track of such claims.
    */
   claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean
   /** Returns all claims that were never settled (for crash recovery on startup). */
@@ -119,7 +123,8 @@ export interface StorageBackend {
    * settlement or the record of a second credit: its payment could then be credited again.
    * Run it before `pruneExpiredInvoices`, so an invoice goes together with its claim.
    * Keep an unsettled claim until `maxAgeMs` after its last lease ended: a recovery that stalls
-   * can still succeed, and the payer then needs the invoice to collect the token.
+   * can still succeed, and the payer then needs the invoice to collect the token. When you delete
+   * an unsettled claim, note that on its invoice in the same transaction, for `claimForRedeem`.
    */
   pruneStaleRecords(maxAgeMs: number): number
   createSession(session: { sessionId: string, paymentHash: string, balanceSats: number, depositSats: number, bearerToken: string, expiresAt: string, returnInvoice?: string }): void

@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { FreeTier, CreditFreeTier, type IFreeTier } from '../free-tier.js'
 import { isBlockedCountry } from '../geo-fence.js'
 import { createL402Rail } from './l402-rail.js'
+import { assertSecondCredit } from './cashu-redeem.js'
 import { normalisePricing, normalisePricingTable, normalisePath, isTieredPricing } from './payment-rail.js'
 import { canonicalisePath } from './request-path.js'
 import type { Currency, PriceInfo, PricingEntry, TieredPricing } from './payment-rail.js'
@@ -98,6 +99,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       : new CreditFreeTier(ft.creditsPerDay)
   }
   const storage = config.storage
+  assertSecondCredit(config.creditBothPayments, storage)
   const journal = config.receipts ? createJournal(config) : undefined
 
   // Booth always provides explicit rails. This fallback exists for direct

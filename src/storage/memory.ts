@@ -5,7 +5,8 @@ import type { Currency } from '../core/payment-rail.js'
 import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, SecondPayment, Session } from './interface.js'
 
 const DEFAULT_LEASE_MS = 30_000
-type StoredInvoiceRecord = StoredInvoice & { statusToken: string }
+/** `claimDeleted`: the cleanup removed a claim, and with it what that claim said about `creditBothPayments`. */
+type StoredInvoiceRecord = StoredInvoice & { statusToken: string; claimDeleted?: boolean }
 
 function toStoredInvoice(record: StoredInvoiceRecord): StoredInvoice {
   return {
@@ -98,7 +99,7 @@ export function memoryStorage(): StorageBackend {
       if (amount < 0) throw new RangeError('settleWithCredit amount must not be negative')
       if (settled.has(paymentHash)) return false
       settled.set(paymentHash, settlementSecret)
-      if (secondPayment) secondCredit.set(paymentHash, secondPayment)
+      if (secondPayment && claims.get(paymentHash)?.creditBothPayments) secondCredit.set(paymentHash, secondPayment)
       claims.delete(paymentHash)
       const current = getBalance(balances, paymentHash, currency)
       setBalance(balances, paymentHash, currency, current + amount)
@@ -124,11 +125,12 @@ export function memoryStorage(): StorageBackend {
 
     claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean {
       if (settled.has(paymentHash) || claims.has(paymentHash)) return false
+      const invoice = invoices.get(paymentHash)
       claims.set(paymentHash, {
         token,
         claimedAt: new Date().toISOString(),
         leaseExpiresAt: Date.now() + (leaseMs ?? DEFAULT_LEASE_MS),
-        ...(creditBothPayments === true && { creditBothPayments }),
+        ...(creditBothPayments === true && invoice && !invoice.claimDeleted && { creditBothPayments }),
       })
       return true
     },
@@ -237,6 +239,8 @@ export function memoryStorage(): StorageBackend {
       for (const [hash, claim] of claims) {
         if (!settled.has(hash) && now > claim.leaseExpiresAt + _maxAgeMs) {
           claims.delete(hash)
+          const invoice = invoices.get(hash)
+          if (invoice) invoice.claimDeleted = true
           pruned++
         }
       }

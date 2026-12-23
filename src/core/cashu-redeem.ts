@@ -48,17 +48,19 @@ export function acquireClaim(
 /**
  * Credit a token that `redeem` has accepted, once. The amount must have been checked already.
  * `added` is false if the invoice was settled in the meantime and nothing more may be credited.
+ * `secret` is the new settlement secret, unless the invoice had been settled already.
  */
 export function creditRedemption(
   deps: Omit<CashuRedeemDeps, 'redeem'>,
   claim: Pick<PendingClaim, 'paymentHash' | 'creditBothPayments'>,
   bolt11: string | undefined,
   credited: number,
-): { added: boolean; tokenSuffix: string } {
+): { added: boolean; secret?: string } {
   const { backend, storage } = deps
   const { paymentHash } = claim
   // Crediting both is safe only if no attempt to redeem this claim can have paid the invoice. The
-  // setting alone does not say so: the claim may date from before the operator turned it on.
+  // setting alone does not say so: the claim may date from before the operator turned it on. Storage
+  // checks its own copy of the claim too, as another attempt may have taken it over since.
   const both = deps.creditBothPayments === true && claim.creditBothPayments === true
   const secret = randomBytes(32).toString('hex')
   const settled = both
@@ -77,7 +79,7 @@ export function creditRedemption(
   if (added) observe(deps.onSettled, { paymentHash, credited })
   // The payer is waiting for the credential, and this only informs the operator
   if (backend && bolt11) void reportIfPaidTwice(backend, paymentHash)
-  return { added, tokenSuffix: settled ? secret : invoiceSecret(storage, paymentHash) ?? '' }
+  return { added, ...(settled && { secret }) }
 }
 
 export async function handleCashuRedeem(
@@ -137,8 +139,12 @@ export async function handleCashuRedeem(
           if (invoice.amountSats !== undefined && credited > invoice.amountSats) {
             return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
           }
-          const { added, tokenSuffix } = creditRedemption(deps, pendingClaim, invoice.bolt11, credited)
-          return { success: true, credited: added ? credited : 0, tokenSuffix }
+          const { added, secret } = creditRedemption(deps, pendingClaim, invoice.bolt11, credited)
+          return {
+            success: true,
+            credited: added ? credited : 0,
+            tokenSuffix: secret ?? invoiceSecret(deps.storage, paymentHash) ?? '',
+          }
         } catch {
           return { success: false, state: 'pending', retryAfterMs: 2000 }
         }
@@ -166,8 +172,12 @@ export async function handleCashuRedeem(
           return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
         }
       }
-      const { added, tokenSuffix } = creditRedemption(deps, claim, invoice.bolt11, credited)
-      return { success: true, credited: added ? credited : 0, tokenSuffix }
+      const { added, secret } = creditRedemption(deps, claim, invoice.bolt11, credited)
+      return {
+        success: true,
+        credited: added ? credited : 0,
+        tokenSuffix: secret ?? invoiceSecret(deps.storage, paymentHash) ?? '',
+      }
     } catch {
       return { success: false, state: 'pending', retryAfterMs: 2000 }
     }

@@ -502,6 +502,59 @@ describe('sqliteStorage second credit', () => {
     } finally { rmSync(dir, { recursive: true }) }
   })
 
+  it('allows no second credit for an invoice from an earlier version, whose claims may have been deleted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const old = new Database(path)
+      // As 7.1.1 leaves it after its cleanup: the invoice without its unfinished claim
+      old.exec(`CREATE TABLE invoices (
+        payment_hash TEXT PRIMARY KEY, bolt11 TEXT NOT NULL, amount_sats INTEGER NOT NULL, macaroon TEXT NOT NULL,
+        status_token TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), client_ip TEXT
+      )`)
+      const insert = old.prepare("INSERT INTO invoices (payment_hash, bolt11, amount_sats, macaroon, status_token) VALUES (?, 'lnfixture', 100, 'macaroon', 'status')")
+      for (const hash of ['old 0', 'old 1']) insert.run(hash)
+      old.close()
+      for (let i = 0; i < 2; i++) {
+        const storage = sqliteStorage({ path })
+        storage.storeInvoice(`old ${i}`, 'lnfixture', 100, 'macaroon', 'status')
+        storage.storeInvoice(`new ${i}`, 'lnfixture', 100, 'macaroon', 'status')
+        for (const age of ['old', 'new']) {
+          const hash = `${age} ${i}`
+          expect(storage.claimForRedeem(hash, 'cashuA', 30_000, true)).toBe(true)
+          expect(storage.pendingClaims()).toEqual([
+            { paymentHash: hash, token: 'cashuA', claimedAt: expect.any(String), ...(age === 'new' && { creditBothPayments: true }) },
+          ])
+          expect(storage.settleWithCredit(hash, 100, 'secret', 'sat', 'lightning')).toBe(true)
+          expect(storage.settleSecondCredit!(hash, 'lightning', 100)).toBe(age === 'new')
+          expect(storage.balance(hash)).toBe(age === 'new' ? 200 : 100)
+        }
+        storage.close()
+      }
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
+  it('allows no second credit after an earlier version, run on the same database, deleted a claim', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const storage = sqliteStorage({ path })
+      const old = new Database(path)
+      for (const hash of ['kept', 'deleted']) {
+        storage.storeInvoice(hash, 'lnfixture', 100, 'macaroon', 'status')
+        expect(storage.claimForRedeem(hash, 'cashuA', 30_000)).toBe(true)
+      }
+      // The cleanup of 7.1.1 knows nothing about the invoice's marker
+      old.prepare("DELETE FROM claims WHERE payment_hash = 'deleted'").run()
+      old.close()
+      expect(storage.claimForRedeem('deleted', 'cashuA', 30_000, true)).toBe(true)
+      expect(storage.pendingClaims().map(c => [c.paymentHash, c.creditBothPayments])).toEqual([['kept', undefined], ['deleted', undefined]])
+      expect(storage.settleWithCredit('deleted', 100, 'secret', 'sat', 'lightning')).toBe(true)
+      expect(storage.settleSecondCredit!('deleted', 'lightning', 100)).toBe(false)
+      storage.close()
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
   it('opens a database from an earlier version and allows no second credit for its payments', () => {
     const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
     const path = join(dir, 'ledger.db')
@@ -543,6 +596,8 @@ describe('sqliteStorage second credit', () => {
     const storage = sqliteStorage({ path })
     spy.mockRestore()
     try {
+      storage.storeInvoice('hash', 'lnfixture', 10, 'macaroon', 'status')
+      storage.claimForRedeem('hash', 'cashuA', 30_000, true)
       storage.settleWithCredit('hash', 10, undefined, 'sat', 'lightning')
       expect(storage.settleSecondCredit!('hash', 'lightning', 5)).toBe(false)
       expect(overtaken).toBe(1)
@@ -560,6 +615,8 @@ describe('sqliteStorage second credit', () => {
     const storage = sqliteStorage({ path })
     const other = new Database(path)
     try {
+      storage.storeInvoice('hash', 'lnfixture', 10, 'macaroon', 'status')
+      storage.claimForRedeem('hash', 'cashuA', 30_000, true)
       storage.settleWithCredit('hash', 10, undefined, 'sat', 'lightning')
       other.exec("CREATE TRIGGER refuse BEFORE UPDATE ON credits BEGIN SELECT RAISE(ABORT, 'refused'); END")
       expect(() => storage.settleSecondCredit!('hash', 'lightning', 5)).toThrow('refused')

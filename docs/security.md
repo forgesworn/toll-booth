@@ -168,7 +168,7 @@ Cashu ecash payments use a lease-based crash recovery system:
 
 A payer may pay the same invoice with Cashu and Lightning, for example in two browser tabs. By default only the first payment is credited, because the booth cannot tell a second payment from a `redeemCashu` that melts the token into the booth's own invoice. With `creditBothPayments: true` both are credited, each once: the Lightning payment when its preimage is first used, and the Cashu token when its redemption finishes. A token is still not credited if the payer uses the Lightning preimage while its redemption is unfinished, and that redemption then fails or is interrupted.
 
-The setting is stored with each Cashu claim. If any attempt to redeem a claim ran without it, only the first payment of that invoice is credited. If you turn the setting off, second credits that have not been used are withheld until you turn it on again.
+The setting is stored with each Cashu claim. If any attempt to redeem a claim ran without it, only the first payment of that invoice is credited. The same applies to every invoice issued before the upgrade that added the setting. If you turn the setting off, second credits that have not been used are withheld until you turn it on again.
 
 **Operator responsibility:** Set `creditBothPayments` only if `redeemCashu` never pays the booth's own invoice. If it does, the preimage of that one payment can be used for a second credit. Before you change this setting or the callback, let unfinished redemptions finish and stop every process that runs the old configuration.
 
