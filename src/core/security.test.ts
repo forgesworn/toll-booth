@@ -1,6 +1,7 @@
 // src/core/security.test.ts
 import { describe, it, expect, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { Hono } from 'hono'
 import { createTollBooth } from './toll-booth.js'
 import { createHonoTollBooth } from '../adapters/hono.js'
@@ -396,7 +397,8 @@ describe('Express adapter body size guard', () => {
     app.use(express.json({ limit: '1mb' })) // deliberately large limit to test our guard
     app.post('/create-invoice', handler)
 
-    const server = app.listen(0)
+    const server = app.listen(0, '127.0.0.1')
+    await once(server, 'listening')
     const addr = server.address() as { port: number }
     try {
       // Send a body that exceeds 64KB
@@ -655,7 +657,8 @@ describe('Express create-invoice handler getClientIp passthrough', () => {
     app.use(express.json())
     app.post('/create-invoice', handler)
 
-    const server = app.listen(0)
+    const server = app.listen(0, '127.0.0.1')
+    await once(server, 'listening')
     const addr = server.address() as { port: number }
     try {
       const res = await fetch(`http://127.0.0.1:${addr.port}/create-invoice`, {

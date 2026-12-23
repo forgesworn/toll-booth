@@ -56,7 +56,7 @@ async function createTestStack(): Promise<TestStack> {
       tollTier: req.headers['x-toll-tier'],
     }))
   })
-  await new Promise<void>((resolve) => upstream.listen(0, resolve))
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   const upstreamPort = (upstream.address() as { port: number }).port
 
   const storage = memoryStorage()
@@ -83,7 +83,7 @@ async function createTestStack(): Promise<TestStack> {
   app.use('/', booth.middleware as express.RequestHandler)
 
   const appServer = http.createServer(app)
-  await new Promise<void>((resolve) => appServer.listen(0, resolve))
+  await new Promise<void>((resolve) => appServer.listen(0, '127.0.0.1', resolve))
   const appPort = (appServer.address() as { port: number }).port
 
   return {

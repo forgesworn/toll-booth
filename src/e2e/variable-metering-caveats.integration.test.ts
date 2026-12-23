@@ -224,7 +224,7 @@ describe('variable metering and caveat-scoped macaroons', () => {
       res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Toll-Cost': '3' })
       res.end('ok')
     })
-    await new Promise<void>((resolve) => upstream.listen(0, resolve))
+    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
     const upstreamPort = (upstream.address() as { port: number }).port
 
     try {
@@ -255,7 +255,7 @@ describe('variable metering and caveat-scoped macaroons', () => {
       const { createServer } = await import('node:http')
       const res = await new Promise<Response>((resolve, reject) => {
         const server = createServer(app)
-        server.listen(0, () => {
+        server.listen(0, '127.0.0.1', () => {
           const addr = server.address() as { port: number }
           fetch(`http://127.0.0.1:${addr.port}/api/chat`, {
             headers: { Authorization: authHeader },

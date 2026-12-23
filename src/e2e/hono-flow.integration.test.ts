@@ -5,6 +5,7 @@
 //
 import { describe, it, expect, vi } from 'vitest'
 import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { createHonoTollBooth, type TollBoothEnv } from '../adapters/hono.js'
@@ -54,7 +55,8 @@ describe('Hono adapter E2E with HTTP round-trip', () => {
     })
 
     // Start real HTTP server
-    const server = serve({ fetch: app.fetch, port: 0 })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+    await once(server, 'listening')
     const addr = server.address()
     const port = typeof addr === 'object' && addr ? addr.port : 0
     const base = `http://127.0.0.1:${port}`
@@ -124,7 +126,8 @@ describe('Hono adapter E2E with HTTP round-trip', () => {
     app.use('/api/*', tollBooth.authMiddleware)
     app.get('/api/data', (c) => c.json({ action: c.get('tollBoothAction') }))
 
-    const server = serve({ fetch: app.fetch, port: 0 })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+    await once(server, 'listening')
     const addr = server.address()
     const port = typeof addr === 'object' && addr ? addr.port : 0
     const base = `http://127.0.0.1:${port}`
@@ -166,7 +169,8 @@ describe('Hono adapter E2E with HTTP round-trip', () => {
       defaultAmount: 1000,
     }))
 
-    const server = serve({ fetch: app.fetch, port: 0 })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' })
+    await once(server, 'listening')
     const addr = server.address()
     const port = typeof addr === 'object' && addr ? addr.port : 0
     const base = `http://127.0.0.1:${port}`
