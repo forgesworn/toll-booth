@@ -51,6 +51,7 @@ export function lndBackend(config: LndConfig): LightningBackend {
     async healthCheck() {
       const res = await fetch(`${baseUrl}/v1/getinfo`, {
         headers: { 'Grpc-Metadata-macaroon': macaroonHex },
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
       await res.body?.cancel()
@@ -64,6 +65,7 @@ export function lndBackend(config: LndConfig): LightningBackend {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ value: String(amountSats), memo: memo ?? '' }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
@@ -82,10 +84,16 @@ export function lndBackend(config: LndConfig): LightningBackend {
       if (!PAYMENT_HASH_RE.test(paymentHash)) throw new Error('Invalid payment hash')
       const res = await fetch(`${baseUrl}/v1/invoice/${paymentHash}`, {
         headers: { 'Grpc-Metadata-macaroon': macaroonHex },
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
-      if (!res.ok) return { paid: false }
+      if (res.status === 404) return { paid: false, notFound: true }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        throw new Error(`LND checkInvoice failed (${res.status}): ${text.slice(0, 200)}`)
+      }
 
       const data = await res.json() as { settled: boolean; r_preimage?: string }
 
@@ -105,6 +113,7 @@ export function lndBackend(config: LndConfig): LightningBackend {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ payment_request: bolt11, timeout_seconds: 30 }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 

@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { handleCashuRedeem } from './cashu-redeem.js'
+import { handleCashuRedeem, REDEEM_LEASE_MS } from './cashu-redeem.js'
 import { memoryStorage } from '../storage/memory.js'
+import { sqliteStorage } from '../storage/sqlite.js'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { CashuRedeemDeps } from './cashu-redeem.js'
 
 function createDeps(overrides?: Partial<CashuRedeemDeps>): CashuRedeemDeps {
@@ -106,6 +110,51 @@ describe('handleCashuRedeem', () => {
     }
     // Claim should not be stuck pending — it should be clearable
     expect(deps.storage.isSettled(hash)).toBe(false)
+  })
+
+  // Otherwise the mint would take the token for an invoice the customer can no longer look up
+  it.each([
+    ['with an unresolved claim', true],
+    ['without a claim', false],
+  ])('takes no token when another process removes an old invoice %s just before the claim', async (_what, claimed) => {
+    const dir = mkdtempSync(join(tmpdir(), 'toll-booth-race-'))
+    const [storage, other] = [0, 1].map(() => sqliteStorage({ path: join(dir, 'booth.db') }))
+    try {
+      const hash = 'a'.repeat(64)
+      storage.storeInvoice(hash, '', 1000, 'mac', 'tok')
+      if (claimed) storage.claimForRedeem(hash, 'cashuA...', -1000)
+      const deps = createDeps({ storage: { ...storage, getInvoiceForStatus(...args) {
+        const invoice = storage.getInvoiceForStatus(...args)
+        other.pruneStaleRecords(0)
+        other.pruneExpiredInvoices(0)
+        return invoice
+      } } })
+      const result = await handleCashuRedeem(deps, { token: 'cashuA...', paymentHash: hash, statusToken: 'tok' })
+      expect(result).toEqual({ success: false, error: 'Unknown payment hash or invalid status token', status: 400 })
+      expect(deps.redeem).not.toHaveBeenCalled()
+      expect(storage.pendingClaims()).toEqual([])
+    } finally {
+      storage.close()
+      other.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('retries the token it first claimed, not one sent since', async () => {
+    vi.useFakeTimers()
+    try {
+      const redeem = vi.fn().mockRejectedValueOnce(new Error('mint timed out')).mockResolvedValue(1000)
+      const deps = createDeps({ redeem })
+      const hash = 'a'.repeat(64)
+      deps.storage.storeInvoice(hash, '', 1000, 'mac', 'status')
+      const send = (token: string) => handleCashuRedeem(deps, { token, paymentHash: hash, statusToken: 'status' })
+
+      expect(await send('first')).toMatchObject({ state: 'pending' })
+      vi.advanceTimersByTime(REDEEM_LEASE_MS + 1)
+      expect(await send('second')).toMatchObject({ success: true, credited: 1000 })
+      expect(redeem.mock.calls.map(([token]) => token)).toEqual(['first', 'first'])
+      expect(deps.storage.balance(hash)).toBe(1000)
+    } finally { vi.useRealTimers() }
   })
 
   it('returns pending when claim already held by another process', async () => {

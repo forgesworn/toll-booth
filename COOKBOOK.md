@@ -312,6 +312,7 @@ const myBackend: LightningBackend = {
       headers: { Authorization: `Bearer ${process.env.NODE_TOKEN}` },
       body: JSON.stringify({ value_msat: amountSats * 1000, memo }),
     })
+    if (!res.ok) throw new Error(`createInvoice failed (${res.status})`)
     const data = await res.json()
     return { bolt11: data.payment_request, paymentHash: data.r_hash }
   },
@@ -319,6 +320,9 @@ const myBackend: LightningBackend = {
     const res = await fetch(`https://my-node/v1/invoices/${paymentHash}`, {
       headers: { Authorization: `Bearer ${process.env.NODE_TOKEN}` },
     })
+    if (res.status === 404) return { paid: false, notFound: true }
+    // Any other failure must throw, so the payer is not told they have not paid
+    if (!res.ok) throw new Error(`checkInvoice failed (${res.status})`)
     const data = await res.json()
     return { paid: data.settled, preimage: data.r_preimage }
   },

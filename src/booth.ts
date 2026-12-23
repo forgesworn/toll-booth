@@ -300,8 +300,10 @@ export class Booth<A extends AdapterType = AdapterType> {
     const maxAge = config.invoiceMaxAgeMs ?? 86_400_000 // 24 hours
     if (maxAge > 0) {
       const timer = setInterval(() => {
-        this.storage.pruneExpiredInvoices(maxAge)
+        // In this order, an unresolved Cashu claim takes its invoice with it. An invoice left
+        // without its claim would be offered for payment again.
         this.storage.pruneStaleRecords(maxAge)
+        this.storage.pruneExpiredInvoices(maxAge)
       }, 3_600_000) // every hour
       timer.unref()
       this.pruneTimer = timer

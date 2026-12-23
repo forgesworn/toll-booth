@@ -22,13 +22,13 @@ export function backendConformanceTests(
       const invoice = await backend().createInvoice(1, 'conformance unpaid')
       const status = await backend().checkInvoice(invoice.paymentHash)
       expect(status.paid).toBe(false)
+      expect(status.notFound).toBeUndefined()
       expect(status.preimage).toBeUndefined()
     })
 
-    it('returns paid=false for a non-existent payment hash', async () => {
+    it('reports a non-existent payment hash as not found', async () => {
       const fakeHash = '0'.repeat(64)
-      const status = await backend().checkInvoice(fakeHash)
-      expect(status.paid).toBe(false)
+      await expect(backend().checkInvoice(fakeHash)).resolves.toEqual({ paid: false, notFound: true })
     })
   })
 }

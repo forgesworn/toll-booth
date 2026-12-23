@@ -196,6 +196,19 @@ describe('Express adapter', () => {
     expect(ok.headers.get('cache-control')).toBe('no-store')
     expect(ok.headers.get('vary')).toBe('Accept')
     expect(await ok.json()).toEqual({ paid: false })
+
+    vi.mocked(backend.checkInvoice).mockRejectedValueOnce(new Error('timeout'))
+    const failed = await request(app, `/invoice-status/${paymentHash}?token=status-token`, {
+      headers: { Accept: 'application/json' },
+    })
+    expect(failed.status).toBe(200)
+    expect(await failed.json()).toEqual({ paid: false, check_failed: true })
+
+    storage.claimForRedeem(paymentHash, 'cashu-token')
+    const pending = await request(app, `/invoice-status/${paymentHash}?token=status-token`, {
+      headers: { Accept: 'application/json' },
+    })
+    expect(await pending.json()).toEqual({ paid: false, cashu_pending: true })
   })
 
   it('forwards parsed POST body to upstream when express.json() is mounted', async () => {

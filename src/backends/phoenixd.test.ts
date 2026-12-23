@@ -81,8 +81,7 @@ describe('phoenixdBackend', () => {
     it('returns paid=false on 404 (not found)', async () => {
       mockFetch.mockResolvedValueOnce({ ok: false, status: 404 })
 
-      const status = await backend.checkInvoice('a'.repeat(64))
-      expect(status.paid).toBe(false)
+      await expect(backend.checkInvoice('a'.repeat(64))).resolves.toEqual({ paid: false, notFound: true })
     })
 
     it('throws on 401 (auth failure)', async () => {

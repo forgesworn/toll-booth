@@ -9,7 +9,7 @@ const mockBackend = (): LightningBackend => ({
     }
   },
   async checkInvoice(paymentHash) {
-    return { paid: false }
+    return paymentHash === 'a'.repeat(64) ? { paid: false } : { paid: false, notFound: true }
   },
 })
 

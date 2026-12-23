@@ -24,7 +24,15 @@ const snippets = [...pricing.matchAll(/```ts\n([\s\S]*?)```/g)].map(match => mat
 assert.equal(snippets.length, 2)
 writeFileSync('pricing.ts', snippets.join('\n') + '\nexport { metering, pricing }')
 writeFileSync('deno.d.ts', 'declare const Deno: { serve(opts: {port:number}, handler: (req:Request) => Promise<Response>): void }')
-run(process.execPath, [process.argv[2], '--skipLibCheck', '--strict', '--module', 'Node16', '--target', 'ES2022', '--types', 'node', 'deno.d.ts', 'pricing.ts', ...files])
+// A backend written without type annotations must still fit the interface
+writeFileSync('backend.ts', `import type { LightningBackend } from '@forgesworn/toll-booth'
+class Node {
+  async createInvoice() { return { bolt11: '', paymentHash: '' } }
+  async checkInvoice(hash: string) { return hash ? { paid: false, notFound: true } : { paid: true, preimage: '' } }
+}
+export const backend: LightningBackend = new Node()
+`)
+run(process.execPath, [process.argv[2], '--skipLibCheck', '--strict', '--module', 'Node16', '--target', 'ES2022', '--types', 'node', 'deno.d.ts', 'pricing.ts', 'backend.ts', ...files])
 const example = await import('./pricing.js')
 assert.deepEqual(example.pricing, { '/read': { default: 5, large: 20 } })
 assert.equal(example.metering.resolvePrice({ price: { sats: 5 }, headers: new Headers({ 'x-model': 'large' }) }), 20)

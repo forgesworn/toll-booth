@@ -790,8 +790,24 @@ describe('Cashu redeem rejects overpayment', () => {
     expect(result.success).toBe(false)
     if (!result.success && 'error' in result) {
       expect(result.error).toContain('exceeds')
-      expect(result.status).toBe(400)
+      // The token is spent, so this must not look like a refusal
+      expect(result.status).toBe(500)
     }
+  })
+
+  it('rejects an overpayment found when it recovers an expired claim', async () => {
+    const storage = memoryStorage()
+    const paymentHash = randomBytes(32).toString('hex')
+    const statusToken = randomBytes(32).toString('hex')
+    storage.storeInvoice(paymentHash, '', 1000, 'mac', statusToken, '1.2.3.4')
+    storage.claimForRedeem(paymentHash, 'cashuAbc123', -1)
+
+    const result = await handleCashuRedeem(
+      { redeem: async () => 2000, storage },
+      { token: 'cashuAbc123', paymentHash, statusToken },
+    )
+    expect(result).toEqual({ success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 })
+    expect(storage.isSettled(paymentHash)).toBe(false)
   })
 
   it('allows underpayment with warning (credits actual amount)', async () => {

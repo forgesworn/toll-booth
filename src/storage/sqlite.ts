@@ -228,6 +228,11 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     WHERE s.payment_hash IS NULL
   `)
 
+  const stmtHasPendingClaim = db.prepare(`
+    SELECT 1 FROM claims WHERE payment_hash = ?
+    AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.payment_hash = claims.payment_hash)
+  `)
+
   const stmtDeleteClaim = db.prepare(
     'DELETE FROM claims WHERE payment_hash = ?'
   )
@@ -268,15 +273,19 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   // credentials to be replayed (isSettled returns false, settleWithCredit
   // re-credits the balance). This matches the memory storage invariant.
 
+  // An unsettled claim is kept for the maximum age after its last lease, as in the memory storage.
+  // A recovery that stalls past its lease can still succeed, and the payer needs the invoice then.
   const stmtPruneClaims = db.prepare(`
     DELETE FROM claims
     WHERE payment_hash IN (SELECT payment_hash FROM settlements)
-      OR datetime(claimed_at) <= datetime('now', '-' || ? || ' seconds')
+      OR julianday(COALESCE(lease_expires_at, claimed_at)) < julianday(?)
   `)
 
   const txnClaimForRedeem = db.transaction((paymentHash: string, token: string, leaseExpiresAt: string) => {
     // Reject if already settled
     if (stmtIsSettled.get(paymentHash)) return false
+    // Another process may have pruned the invoice, and then the payer could not get a token for it
+    if (!stmtGetInvoice.get(paymentHash)) return false
     // Try to claim (INSERT OR IGNORE — fails silently if already claimed)
     const r = stmtClaim.run(paymentHash, token, leaseExpiresAt)
     return r.changes > 0
@@ -567,6 +576,10 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       }))
     },
 
+    hasPendingClaim(paymentHash: string): boolean {
+      return stmtHasPendingClaim.get(paymentHash) !== undefined
+    },
+
     tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined {
       const leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString()
       return txnTryAcquireRecoveryLease(paymentHash, leaseExpiresAt)
@@ -647,7 +660,9 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       total += pruneReceipts.run(Date.now() - maxAgeMs).changes
       total += stmtPruneZeroCredits.run(maxAgeSecs).changes
       // Settlement markers are intentionally never pruned (replay protection).
-      total += stmtPruneClaims.run(maxAgeSecs).changes
+      // To the millisecond, like the lease: a claim must not go before its time is up.
+      // An age too large for a date gives null, not an error, and then no claim is too old.
+      total += stmtPruneClaims.run(new Date(Date.now() - maxAgeMs).toJSON()).changes
       return total
     }),
 

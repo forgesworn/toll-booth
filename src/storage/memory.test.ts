@@ -184,12 +184,15 @@ describe('memoryStorage', () => {
       expect(pending).toHaveLength(1)
       expect(pending[0].paymentHash).toBe('hash1')
       expect(pending[0].token).toBe('token1')
+      expect(storage.hasPendingClaim!('hash1')).toBe(true)
+      expect(storage.hasPendingClaim!('hash2')).toBe(false)
     })
 
     it('settled claims do not appear in pendingClaims', () => {
       storage.claimForRedeem('hash1', 'token1')
       storage.settleWithCredit('hash1', 1000, 'secret')
       expect(storage.pendingClaims()).toHaveLength(0)
+      expect(storage.hasPendingClaim!('hash1')).toBe(false)
     })
   })
 
@@ -295,6 +298,14 @@ describe('memoryStorage', () => {
   // --- Pruning ---
 
   describe('pruneExpiredInvoices', () => {
+    it.each([Number.MAX_SAFE_INTEGER, Infinity])('keeps every invoice when the maximum age is %d', maxAge => {
+      const storage = memoryStorage()
+      storage.storeInvoice('a'.repeat(64), 'lnbc1', 100, 'mac', 'token')
+      expect(storage.pruneStaleRecords(maxAge)).toBe(0)
+      expect(storage.pruneExpiredInvoices(maxAge)).toBe(0)
+      expect(storage.getInvoice('a'.repeat(64))).toBeDefined()
+    })
+
     it('prunes invoices older than maxAge', () => {
       vi.useFakeTimers()
       try {

@@ -312,7 +312,7 @@ export function createExpressInvoiceStatusHandler(
       }
       jsonWithSensitiveHeaders(
         res,
-        { paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix },
+        { paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix, check_failed: result.checkFailed, cashu_pending: result.cashuPending },
         200,
         appendVary(new Headers(), 'Accept'),
       )

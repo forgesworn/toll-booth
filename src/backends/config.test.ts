@@ -42,6 +42,33 @@ describe.each(factories)('$name configuration', ({ name, field, make }) => {
     await backend.checkInvoice('0'.repeat(64))
     expect(vi.mocked(fetch).mock.calls[0][0]).toMatch(/^http:\/\/\[::1\]:8000\/node\/[^/]/)
   })
+
+  it('never follows a redirect with the credential attached', async () => {
+    const backend = make(base, 'aabb')
+    vi.mocked(fetch).mockImplementation(async () => new Response(null, { status: 308, headers: { Location: 'https://other.example/' } }))
+    await expect(backend.createInvoice(1)).rejects.toThrow('308')
+    await expect(backend.checkInvoice('0'.repeat(64))).rejects.toThrow('308')
+    if (backend.sendPayment) await expect(backend.sendPayment('lnbc1')).rejects.toThrow('308')
+    if (backend.healthCheck) await expect(backend.healthCheck()).resolves.toBe(false)
+    for (const [, init] of vi.mocked(fetch).mock.calls) expect(init?.redirect).toBe('manual')
+  })
+})
+
+describe.each([
+  { name: 'clnBackend', field: 'rune', header: 'Rune', make: (rune: string) => clnBackend({ url: base, rune }) },
+  { name: 'lnbitsBackend', field: 'apiKey', header: 'X-Api-Key', make: (apiKey: string) => lnbitsBackend({ url: base, apiKey }) },
+])('$name header credential', ({ name, field, header, make }) => {
+  it('rejects a value fetch would quote in its error', () => {
+    for (const value of ['private\nkey', 'private key', 'private\u2019key', 'private\0key']) {
+      expect(() => make(value)).toThrow(new Error(`${name}: ${field} must be printable ASCII without spaces`))
+    }
+  })
+
+  it('accepts a trailing newline from a secret file', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ invoices: [] }))
+    await make('key-_=\n').checkInvoice('0'.repeat(64))
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ [header]: 'key-_=' })
+  })
 })
 
 describe('LND credentials', () => {

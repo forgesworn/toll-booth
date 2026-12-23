@@ -1,6 +1,8 @@
 /** Fixed messages only. Keep provider text, identifiers and values out of the console. */
 const diagnostics = {
   invoice: ['error', 'Invoice creation failed'],
+  invoiceCheck: ['error', 'Lightning invoice lookup failed. A paid invoice may show as unpaid until the backend recovers.'],
+  invoiceProof: ['error', 'Lightning backend reports a paid invoice without a valid preimage. The payer has no token until it supplies one.'],
   payment: ['error', 'Payment handling failed'],
   upstream: ['error', 'Unexpected error in middleware'],
   cashuRedeem: ['error', 'Cashu redemption failed'],

@@ -86,7 +86,7 @@ The integration test script (`scripts/test-integration.sh`) handles Docker orche
 
 toll-booth ships with Phoenixd, LND, CLN, LNbits, and NWC backends. To add another:
 
-1. Create `src/backends/yourbackend.ts` implementing the `LightningBackend` interface (two methods: `createInvoice` and `checkInvoice`)
+1. Create `src/backends/yourbackend.ts` implementing the `LightningBackend` interface (two methods: `createInvoice` and `checkInvoice`). `checkInvoice` returns `paid: false` for an unpaid invoice, adds `notFound: true` if the node does not know it, and throws if the node could not answer
 2. Create `src/backends/yourbackend.test.ts` with unit tests mocking the HTTP layer
 3. Use the shared conformance test factory in `src/backends/conformance.ts` for integration tests - it validates consistent behaviour across all backends
 4. Add a subpath export in `package.json` under `exports`

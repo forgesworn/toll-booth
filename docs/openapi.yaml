@@ -68,13 +68,29 @@ paths:
                 type: object
                 required: [paid]
                 properties:
-                  paid: { type: boolean }
+                  paid:
+                    type: boolean
+                    description: >-
+                      When true without a preimage or token_suffix, the payment arrived but its proof
+                      is not available yet. Keep polling and do not pay again.
                   preimage:
                     type: string
                     description: Lightning preimage when available.
                   token_suffix:
                     type: string
                     description: Use this proof after the colon in the L402 credential when present.
+                  check_failed:
+                    type: boolean
+                    description: >-
+                      True when the Lightning backend lookup failed or the backend does not know the
+                      invoice, so paid may be out of date. Keep polling and do not pay again. Absent
+                      otherwise.
+                  cashu_pending:
+                    type: boolean
+                    description: >-
+                      True when a Cashu token was sent for this invoice and its redemption is not
+                      confirmed. Keep polling and do not pay the invoice another way. Absent
+                      otherwise.
             text/html:
               schema: { type: string }
         '400':
@@ -90,7 +106,7 @@ paths:
             text/html:
               schema: { type: string }
         '502':
-          description: The status handler could not complete the lookup or render the page
+          description: The status handler failed before it could answer. A failed Lightning lookup returns 200 with check_failed.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -139,13 +155,16 @@ paths:
                   state: { type: string, const: pending }
                   retryAfterMs: { type: integer, minimum: 0 }
         '400':
-          description: Invalid request, invoice or status token, or excessive redemption amount
+          description: Invalid request, invoice or status token
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '500':
-          description: Redemption failed or the callback returned an invalid credit amount
+          description: >-
+            Redemption failed, or the callback returned an invalid amount or more than the credit
+            the invoice grants. The mint may have taken the token, so do not pay the invoice
+            another way.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

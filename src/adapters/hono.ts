@@ -360,7 +360,7 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
         c.header('Pragma', 'no-cache')
         c.header('X-Content-Type-Options', 'nosniff')
         c.header('Vary', 'Accept')
-        return c.json({ paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix })
+        return c.json({ paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix, check_failed: result.checkFailed, cashu_pending: result.cashuPending })
       } catch {
         return c.json({ error: 'Failed to check invoice status' }, 502)
       }
