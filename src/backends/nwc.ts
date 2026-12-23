@@ -92,6 +92,8 @@ export function nwcBackend(config: NwcConfig): LightningBackend {
       if (named.length ? named.some(hash => hash !== paymentHash.toLowerCase()) : settled || !transaction.state) {
         throw new Error('NWC wallet answer does not show that it is for this invoice')
       }
+      // "Not settled", but with a settlement time, does not show that it is unpaid
+      if (!settled && transaction.settled_at) throw new Error('NWC wallet answer contradicts itself')
       return { paid: settled }
     },
 

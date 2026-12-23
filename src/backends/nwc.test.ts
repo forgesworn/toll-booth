@@ -154,8 +154,17 @@ describe('nwcBackend', () => {
     }
     wallet.lookupSettledAt = 1_700_000_100
     await expect(backend.checkInvoice(PAYMENT_HASH)).resolves.toEqual({ paid: true, preimage: 'aa'.repeat(32) })
-    wallet.lookupState = 'pending'
-    await expect(backend.checkInvoice(PAYMENT_HASH)).resolves.toEqual({ paid: false })
+  })
+
+  it('does not call an invoice unpaid when the wallet gives a settlement time but another state', async () => {
+    const backend = nwcBackend({ nwcUrl: wallet.uri, transport: wallet })
+    for (const state of ['pending', 'expired', 'failed']) {
+      wallet.lookupState = state
+      wallet.lookupSettledAt = 1_700_000_100
+      await expect(backend.checkInvoice(PAYMENT_HASH)).rejects.toThrow('contradicts itself')
+      wallet.lookupSettledAt = null
+      await expect(backend.checkInvoice(PAYMENT_HASH)).resolves.toEqual({ paid: false })
+    }
   })
 
   it('never takes an empty answer, or one about another invoice, as unpaid', async () => {
