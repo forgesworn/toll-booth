@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release:
-    uses: forgesworn/anvil/.github/workflows/release.yml@ac7727cccb5d4ac7ad0aa71b1b775e6120a369b3 # v0.10.2
+    uses: forgesworn/anvil/.github/workflows/release.yml@374a4e04f55d7232323f360ffb1721e393d466b8 # v0.12.0
     with:
       tag: ${{ inputs.tag || '' }}
       test-command: npm run test:release
