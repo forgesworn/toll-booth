@@ -602,7 +602,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean {
       const ms = leaseMs ?? DEFAULT_LEASE_MS
       const leaseExpiresAt = new Date(Date.now() + ms).toISOString()
-      return txnClaimForRedeem(paymentHash, token, leaseExpiresAt, creditBothPayments === true)
+      // It reads before it writes, and SQLite does not wait for another writer once a read has begun
+      return txnClaimForRedeem.immediate(paymentHash, token, leaseExpiresAt, creditBothPayments === true)
     },
 
     pendingClaims(): PendingClaim[] {

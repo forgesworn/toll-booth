@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { Worker } from 'node:worker_threads'
 import Database from 'better-sqlite3'
 import { sqliteStorage } from './sqlite.js'
 import type { StorageBackend } from './interface.js'
@@ -129,6 +130,31 @@ describe('sqliteStorage', () => {
     storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(true)
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(false)
+  })
+
+  it('claimForRedeem waits while another connection writes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-claim-'))
+    const path = join(dir, 'ledger.db')
+    storage = sqliteStorage({ path })
+    storage.storeInvoice('hash1', 'lnfixture', 1000, 'mac', 'status')
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      const db = require('better-sqlite3')(workerData)
+      db.exec("BEGIN IMMEDIATE; INSERT INTO credits (payment_hash) VALUES ('other')")
+      parentPort.postMessage('writing')
+      setTimeout(() => { db.exec('COMMIT'); db.close() }, 200)
+    `, { eval: true, workerData: path })
+    try {
+      const exited = new Promise(resolve => worker.once('exit', resolve))
+      await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject))
+      expect(storage.claimForRedeem('hash1', 'token1')).toBe(true)
+      await exited
+    } finally {
+      await worker.terminate()
+      storage.close()
+      storage = sqliteStorage()
+      rmSync(dir, { recursive: true })
+    }
   })
 
   it('claimForRedeem rejects if the invoice is gone', () => {
