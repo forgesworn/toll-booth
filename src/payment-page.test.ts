@@ -1258,10 +1258,12 @@ describe('payment page script', () => {
     expect(page.token.match(/5 sats credited/g)).toHaveLength(1)
   })
 
-  it('uses the macaroon of a redemption for a later token when the page has none', async () => {
+  it.each([
+    [200, { credited: 5 }], [202, { state: 'pending', credited: 0 }], [202, { state: 'pending' }],
+  ])('uses the macaroon of a redemption answered with %i %j for a later token when the page has none', async (status, answer) => {
     const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
     await page.redeem()
-    await page.posts[0].answer(200, { credited: 5, macaroon: 'other' })
+    await page.posts[0].answer(status, { ...answer, macaroon: 'other' })
     await page.tick()
     await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
     expect(await page.copyToken()).toBe('other:secret')

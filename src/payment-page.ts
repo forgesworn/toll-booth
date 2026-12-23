@@ -490,14 +490,14 @@ function clientScript(): string {
     })
     .then(function(r){
       return r.json().then(function(d){
+        // This server never sends one, but a custom endpoint may, even before the payment is confirmed
+        if (d.macaroon && !d.error) cashuMacaroon = d.macaroon;
         if (d.error) {
           if (r.status < 500) cashuAttempts--;
           else cashuUnsure = true;
           updateControls();
           if (!paid) alert(d.error);
         } else if (d.token_suffix || (d.state !== 'pending' && (d.credited || d.credited === 0))) {
-          // This server never sends one, but a custom endpoint may
-          if (d.macaroon) cashuMacaroon = d.macaroon;
           showPaid(null, d.credited, d.token_suffix, d.macaroon || card.dataset.macaroon);
         } else {
           // 202 pending: another attempt is running, or the mint has not confirmed
