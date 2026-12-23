@@ -110,15 +110,15 @@ function renderAwaitingState(
 ): string {
   // A stored invoice's amount is the credit it buys, so take the price from the invoice itself
   const price = tryDecodeBolt11(invoice.bolt11)?.amountMsats
-  const chosen = (t: CreditTier) => t.creditSats === invoice.amountSats &&
-    (price === undefined || price === null || Number(price) === Number(t.amountSats) * 1000)
+  const chosen = tiers.length > 0 && tiers.findIndex(t => t.creditSats === invoice.amountSats &&
+    (price === undefined || price === null || Number(price) === Number(t.amountSats) * 1000))
   const tiersHtml = tiers.length > 0 ? `
 <div class="tiers lightning unpaid" id="tiers">
-  ${tiers.map(t => {
+  ${tiers.map((t, i) => {
     const bonus = t.creditSats > t.amountSats
       ? `<div class="tier-bonus">+${Math.round(((t.creditSats - t.amountSats) / t.amountSats) * 100)}% bonus</div>`
       : ''
-    return `<div class="tier${chosen(t) ? ' selected' : ''}" data-amount="${t.amountSats}" data-credit="${t.creditSats}" onclick="selectTier(this)">
+    return `<div class="tier${i === chosen ? ' selected' : ''}" data-amount="${t.amountSats}" data-credit="${t.creditSats}" onclick="selectTier(this)">
       <div class="tier-label">${esc(t.label)}</div>
       <div class="tier-price">${formatSats(t.amountSats)} sats &rarr; ${formatSats(t.creditSats)} credits</div>
       ${bonus}

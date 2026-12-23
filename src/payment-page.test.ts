@@ -154,6 +154,8 @@ describe('renderPaymentPage', () => {
     expect(await selected({ amountSats: 5 })).toEqual([])
     const bolt11 = 'lnbc2500u1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpuaztrnwngzn3kdzw5hydlzf03qdgm2hdq27cqv3agm2awhz5se903vruatfhq77w3ls4evs3ch9zw97j25emudupq63nyw24cg27h2rspfj9srp' // 2500 micro-bitcoin, from the BOLT-11 examples
     expect(await selected({ amountSats: 300_000, bolt11 })).toEqual([250_000])
+    // A Cashu-only invoice has no price to tell them apart, so mark one, never both
+    expect(await selected({ amountSats: 300_000, bolt11: '' })).toEqual([250_000])
     // The types rule out these two, but they must not break the page
     expect(await selected({ amountSats: 200_000, bolt11 })).toEqual([250_000])
     expect(await selected({ amountSats: 7, bolt11 })).toEqual([])
