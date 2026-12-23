@@ -1320,6 +1320,61 @@ describe('payment page script', () => {
     expect(page.token.match(/confirmed:secret/g)).toHaveLength(1)
   })
 
+  // A custom status endpoint may send the preimage without a token suffix
+  it.each([{ credited: 5 }, { state: 'pending' }])('uses the preimage with the only macaroon, whichever comes first (%j)', async answer => {
+    for (const order of [['poll', 'post'], ['post', 'poll']]) {
+      const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+      await page.redeem()
+      await page.tick()
+      for (const next of order) {
+        if (next === 'poll') await page.polls[0].answer(200, { paid: true, preimage: 'pre' })
+        else await page.posts[0].answer(200, { ...answer, macaroon: 'issued' })
+      }
+      expect(await page.copyToken()).toBe('issued:pre')
+      expect(page.token.match(/issued:pre/g)).toHaveLength(1)
+      expect(page.token).toContain('>pre<')
+    }
+  })
+
+  it('prefers the settlement secret to the preimage for a macaroon that arrives after both', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+      await page.redeem()
+      await page.tick()
+      await page.tick()
+      for (const i of order) await page.polls[i].answer(200, { paid: true, ...[{ preimage: 'pre' }, { token_suffix: 'secret' }][i] })
+      await page.posts[0].answer(200, { credited: 5, macaroon: 'issued' })
+      expect(await page.copyToken()).toBe('issued:secret')
+    }
+  })
+
+  it.each([['the same', { credited: 5, token_suffix: 'pre' }], ['no', { credited: 5 }]])('shows one token when a redemption confirms its macaroon after the poll, with %s secret', async (_name, answer) => {
+    for (const macaroon of ['', mockInvoice.macaroon]) {
+      const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon }, paid: false, tiers: [], cashuEnabled: true }) })
+      await page.redeem()
+      await page.redeem()
+      await page.tick()
+      await page.posts[0].answer(202, { state: 'pending', macaroon: 'bWFjYXJvb24=' })
+      await page.polls[0].answer(200, { paid: true, preimage: 'pre', token_suffix: 'pre' })
+      await page.posts[1].answer(200, { ...answer, macaroon: 'bWFjYXJvb24=' })
+      expect(await page.copyToken()).toBe('bWFjYXJvb24=:pre')
+      expect(page.token.match(/bWFjYXJvb24=:pre/g)).toHaveLength(1)
+      expect(page.token).toContain('>pre<')
+      expect(page.token).toContain('5 sats credited')
+    }
+  })
+
+  it('adds the preimage to a token already shown without it', async () => {
+    const page = await openPage()
+    await page.redeem()
+    await page.tick()
+    await page.posts[0].answer(200, { credited: 0, token_suffix: 'pre' })
+    expect(page.token).not.toContain('>pre<')
+    await page.polls[0].answer(200, { paid: true, preimage: 'pre', token_suffix: 'pre' })
+    expect(page.token).toContain('>pre<')
+    expect(page.token.match(/bWFjYXJvb24=:pre/g)).toHaveLength(1)
+  })
+
   it('uses the macaroon of the latest pending redemption until one is confirmed', async () => {
     const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
     await page.redeem()

@@ -252,7 +252,7 @@ function clientScript(): string {
   var creditHtml = '', tokens = [], copyHtml = '';  // what is there
   var cashuMacaroon;          // from the answer to a redemption, if it sent one
   var macaroonConfirmed;      // that answer also confirmed the payment
-  var settlementSecret;       // kept for that macaroon if the page has none of its own
+  var proof;                  // settlement secret or preimage, kept for that macaroon if the page has none of its own
   var gone = false;           // the service no longer has this invoice
   var switching = false;      // waiting for another amount's invoice
   var tierRequest = 0;        // the newest request for one
@@ -498,7 +498,7 @@ function clientScript(): string {
         if (d.macaroon && !d.error && (confirmed || !macaroonConfirmed)) {
           cashuMacaroon = d.macaroon;
           macaroonConfirmed = confirmed;
-          if (settlementSecret) showPaid(null, 0, settlementSecret, cashuMacaroon);
+          if (proof) showPaid(null, 0, proof, cashuMacaroon);
         }
         if (d.error) {
           if (r.status < 500) cashuAttempts--;
@@ -542,7 +542,7 @@ function clientScript(): string {
     }
     if (creditedAmount) creditHtml = '<div class="credit-bal">' + fmtSats(creditedAmount) + ' sats credited</div>';
 
-    if (tokenSuffix && !card.dataset.macaroon) settlementSecret = tokenSuffix;
+    if (!card.dataset.macaroon) proof = tokenSuffix || proof || preimage;
     if (preimage || tokenSuffix) {
       var macStr = macaroon ? escHtml(macaroon) : '', html = '';
       if (preimage) {
@@ -552,16 +552,19 @@ function clientScript(): string {
       } else if (macStr) {
         html += '<div><div class="token-label">L402 Token</div><div class="token-box" id="l402-token">' + macStr + ':' + escHtml(tokenSuffix) + '</div></div>';
       }
-      // A poll and a redemption can both bring a token. Keep them all, the latest first.
+      // A poll and a redemption can both bring a token. Keep them all, the latest first. If one
+      // comes again, show it once, with its preimage if either answer had it.
       if (html) {
-        tokens = [html].concat(tokens.filter(function(t){ return t !== html; }));
+        var key = macStr + ':' + escHtml(preimage || tokenSuffix);
+        var same = tokens.filter(function(t){ return t.key === key; })[0];
+        tokens = [same && !preimage ? same : {key: key, html: html}].concat(tokens.filter(function(t){ return t !== same; }));
         copyHtml = macStr ? '<button class="btn btn-success" onclick="copyToken()">Copy L402 Token</button>' : '';
       }
       completed = true;
       clearInterval(pollInterval);
     }
     show('token-notice', !completed);
-    document.getElementById('paid-result').innerHTML = creditHtml + (tokens[0] || '') + copyHtml + tokens.slice(1).join('');
+    document.getElementById('paid-result').innerHTML = creditHtml + tokens.map(function(t, i){ return t.html + (i ? '' : copyHtml); }).join('');
   }
 })();`
 }
