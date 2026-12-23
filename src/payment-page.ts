@@ -251,6 +251,7 @@ function clientScript(): string {
   var completed = false;      // the token is on screen
   var creditHtml = '', tokens = [], copyHtml = '';  // what is there
   var cashuMacaroon;          // from the answer to a redemption, if it sent one
+  var unpairedSecret;         // a settlement secret that came before any macaroon
   var gone = false;           // the service no longer has this invoice
   var switching = false;      // waiting for another amount's invoice
   var tierRequest = 0;        // the newest request for one
@@ -491,14 +492,17 @@ function clientScript(): string {
     .then(function(r){
       return r.json().then(function(d){
         // This server never sends one, but a custom endpoint may, even before the payment is confirmed
-        if (d.macaroon && !d.error) cashuMacaroon = d.macaroon;
+        if (d.macaroon && !d.error) {
+          cashuMacaroon = d.macaroon;
+          if (unpairedSecret) showPaid(null, 0, unpairedSecret, cashuMacaroon);
+        }
         if (d.error) {
           if (r.status < 500) cashuAttempts--;
           else cashuUnsure = true;
           updateControls();
           if (!paid) alert(d.error);
         } else if (d.token_suffix || (d.state !== 'pending' && (d.credited || d.credited === 0))) {
-          showPaid(null, d.credited, d.token_suffix, d.macaroon || card.dataset.macaroon);
+          showPaid(null, d.credited, d.token_suffix, d.macaroon || card.dataset.macaroon || cashuMacaroon);
         } else {
           // 202 pending: another attempt is running, or the mint has not confirmed
           if (d.state === 'pending') serviceHoldsCashu();
@@ -534,6 +538,7 @@ function clientScript(): string {
     }
     if (creditedAmount) creditHtml = '<div class="credit-bal">' + fmtSats(creditedAmount) + ' sats credited</div>';
 
+    if (tokenSuffix && !macaroon) unpairedSecret = tokenSuffix;
     if (preimage || tokenSuffix) {
       var macStr = macaroon ? escHtml(macaroon) : '', html = '';
       if (preimage) {

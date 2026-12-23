@@ -1269,6 +1269,15 @@ describe('payment page script', () => {
     expect(await page.copyToken()).toBe('other:secret')
   })
 
+  it('uses the macaroon of a pending redemption when a retry brings the token without one', async () => {
+    const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+    await page.redeem()
+    await page.posts[0].answer(202, { state: 'pending', macaroon: 'other' })
+    await page.redeem()
+    await page.posts[1].answer(200, { credited: 5, token_suffix: 'secret' })
+    expect(await page.copyToken()).toBe('other:secret')
+  })
+
   it.each([
     [{ preimage: 'pre' }, 'bWFjYXJvb24=:pre'],
     [{ token_suffix: 'secret' }, 'bWFjYXJvb24=:secret'],
@@ -1283,14 +1292,17 @@ describe('payment page script', () => {
     expect(page.token).toContain('5 sats credited')
   })
 
-  it('shows the token of a redemption that brings the only macaroon after a poll', async () => {
+  it.each([
+    [200, { credited: 5, token_suffix: 'secret' }], [202, { state: 'pending' }],
+  ])('shows the token when a redemption answered with %i %j brings the only macaroon after a poll', async (status, answer) => {
     const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
     await page.redeem()
     await page.tick()
     await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
     expect(page.token).not.toContain('l402-token')
-    await page.posts[0].answer(200, { credited: 5, token_suffix: 'secret', macaroon: 'issued' })
+    await page.posts[0].answer(status, { ...answer, macaroon: 'issued' })
     expect(await page.copyToken()).toBe('issued:secret')
+    expect(page.token.match(/issued:secret/g)).toHaveLength(1)
   })
 
   it.each([['other', 'other:secret'], [undefined, 'bWFjYXJvb24=:secret']])('keeps a Lightning token below that of a redemption with macaroon %s', async (macaroon, token) => {
