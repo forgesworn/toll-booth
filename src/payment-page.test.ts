@@ -1305,6 +1305,19 @@ describe('payment page script', () => {
     expect(page.token.match(/issued:secret/g)).toHaveLength(1)
   })
 
+  it.each([
+    ['after', [1, 0]], ['before', [0, 1]],
+  ])('copies the macaroon of a confirmed redemption when an older one answers "pending" %s it', async (_, order) => {
+    const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+    await page.redeem()
+    await page.redeem()
+    await page.tick()
+    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+    const answers = [[202, { state: 'pending', macaroon: 'older' }], [200, { credited: 5, macaroon: 'confirmed' }]] as const
+    for (const i of order) await page.posts[i].answer(...answers[i])
+    expect(await page.copyToken()).toBe('confirmed:secret')
+  })
+
   it.each([['other', 'other:secret'], [undefined, 'bWFjYXJvb24=:secret']])('keeps a Lightning token below that of a redemption with macaroon %s', async (macaroon, token) => {
     const page = await openPage()
     await page.redeem()

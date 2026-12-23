@@ -495,6 +495,8 @@ function clientScript(): string {
         if (d.macaroon && !d.error) {
           cashuMacaroon = d.macaroon;
           if (unpairedSecret) showPaid(null, 0, unpairedSecret, cashuMacaroon);
+          // An older attempt may still answer. Its macaroon must not replace a confirmed one.
+          if (d.state !== 'pending') unpairedSecret = '';
         }
         if (d.error) {
           if (r.status < 500) cashuAttempts--;
