@@ -523,6 +523,26 @@ describe('payment page script', () => {
     expect(page.token).toBe('<div class="credit-bal">5 sats credited</div>' + shown)
   })
 
+  it.each([[202, { state: 'pending', credited: 0 }], [200, { state: 'pending', credited: 5 }]])(
+    'waits when a custom endpoint sends an amount with a pending reply (%i)', async (status, body) => {
+      const page = await openPage()
+      await page.redeem()
+      await page.posts[0].answer(status, body)
+      expect(page.token).toBe('')
+      expect(page.shows('cashu-notice')).toBe(true)
+      expect(page.lightningHidden).toBe(true)
+      await page.redeem()
+      await page.posts[1].answer(200, { credited: 5, token_suffix: 'secret' })
+      expect(page.token).toContain('>bWFjYXJvb24=:secret<')
+    })
+
+  it('shows a token that arrives with a pending reply', async () => {
+    const page = await openPage()
+    await page.redeem()
+    await page.posts[0].answer(202, { state: 'pending', token_suffix: 'secret' })
+    expect(page.token).toContain('>bWFjYXJvb24=:secret<')
+  })
+
   it.each([[202, { state: 'pending' }], [400, { error: 'Invalid request' }]])(
     'shows no alert when a Cashu reply of %i arrives after the payment', async (status, body) => {
       const page = await openPage()

@@ -495,7 +495,7 @@ function clientScript(): string {
           else cashuUnsure = true;
           updateControls();
           if (!paid) alert(d.error);
-        } else if (d.token_suffix || d.credited || d.credited === 0) {
+        } else if (d.token_suffix || (d.state !== 'pending' && (d.credited || d.credited === 0))) {
           // This server never sends one, but a custom endpoint may
           if (d.macaroon) cashuMacaroon = d.macaroon;
           showPaid(null, d.credited, d.token_suffix, d.macaroon || card.dataset.macaroon);
