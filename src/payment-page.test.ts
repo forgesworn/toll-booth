@@ -1331,6 +1331,22 @@ describe('payment page script', () => {
     expect(await page.copyToken()).toBe('second:secret')
   })
 
+  it.each([{ credited: 5 }, { credited: 5, token_suffix: 'secret' }])('copies the latest token again when an answer repeats an earlier one (%j)', async answer => {
+    const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
+    await page.redeem()
+    await page.redeem()
+    await page.redeem()
+    await page.tick()
+    await page.posts[0].answer(202, { state: 'pending', macaroon: 'first' })
+    await page.polls[0].answer(200, { paid: true, token_suffix: 'secret' })
+    await page.posts[1].answer(202, { state: 'pending', macaroon: 'second' })
+    expect(await page.copyToken()).toBe('second:secret')
+    await page.posts[2].answer(200, { ...answer, macaroon: 'first' })
+    expect(await page.copyToken()).toBe('first:secret')
+    expect(page.token.match(/first:secret/g)).toHaveLength(1)
+    expect(page.token).toContain('second:secret')
+  })
+
   it('ignores the macaroon of a refused redemption', async () => {
     const page = await openPage({ html: await renderPaymentPage({ invoice: { ...mockInvoice, macaroon: '' }, paid: false, tiers: [], cashuEnabled: true }) })
     await page.redeem()

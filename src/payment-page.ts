@@ -553,8 +553,8 @@ function clientScript(): string {
         html += '<div><div class="token-label">L402 Token</div><div class="token-box" id="l402-token">' + macStr + ':' + escHtml(tokenSuffix) + '</div></div>';
       }
       // A poll and a redemption can both bring a token. Keep them all, the latest first.
-      if (html && tokens.indexOf(html) < 0) {
-        tokens.unshift(html);
+      if (html) {
+        tokens = [html].concat(tokens.filter(function(t){ return t !== html; }));
         copyHtml = macStr ? '<button class="btn btn-success" onclick="copyToken()">Copy L402 Token</button>' : '';
       }
       completed = true;
