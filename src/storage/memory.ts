@@ -2,7 +2,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { ReceiptRecord } from '../core/receipts.js'
 import type { Currency } from '../core/payment-rail.js'
-import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, Session } from './interface.js'
+import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, SecondPayment, Session } from './interface.js'
 
 const DEFAULT_LEASE_MS = 30_000
 type StoredInvoiceRecord = StoredInvoice & { statusToken: string }
@@ -35,7 +35,8 @@ export function memoryStorage(): StorageBackend {
   const invoices = new Map<string, StoredInvoiceRecord>()
   const invoiceIps = new Map<string, string>()
   const settled = new Map<string, string | undefined>()
-  const claims = new Map<string, { token: string; claimedAt: string; leaseExpiresAt: number }>()
+  const secondCredit = new Map<string, SecondPayment | 'credited'>()
+  const claims = new Map<string, { token: string; claimedAt: string; leaseExpiresAt: number; creditBothPayments?: boolean }>()
   const sessions = new Map<string, Session>()
   const receipts = new Map<string, ReceiptRecord>()
 
@@ -93,10 +94,11 @@ export function memoryStorage(): StorageBackend {
       return settled.has(paymentHash)
     },
 
-    settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat'): boolean {
+    settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat', secondPayment?: SecondPayment): boolean {
       if (amount < 0) throw new RangeError('settleWithCredit amount must not be negative')
       if (settled.has(paymentHash)) return false
       settled.set(paymentHash, settlementSecret)
+      if (secondPayment) secondCredit.set(paymentHash, secondPayment)
       claims.delete(paymentHash)
       const current = getBalance(balances, paymentHash, currency)
       setBalance(balances, paymentHash, currency, current + amount)
@@ -112,12 +114,21 @@ export function memoryStorage(): StorageBackend {
           getBalance(balances, paymentHash, 'sat') > 0) settled.set(paymentHash, secret)
     },
 
-    claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean {
+    settleSecondCredit(paymentHash: string, payment: SecondPayment, amount: number): boolean {
+      if (amount < 0) throw new RangeError('settleSecondCredit amount must not be negative')
+      if (secondCredit.get(paymentHash) !== payment) return false
+      secondCredit.set(paymentHash, 'credited')
+      setBalance(balances, paymentHash, 'sat', getBalance(balances, paymentHash, 'sat') + amount)
+      return true
+    },
+
+    claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean {
       if (settled.has(paymentHash) || claims.has(paymentHash)) return false
       claims.set(paymentHash, {
         token,
         claimedAt: new Date().toISOString(),
         leaseExpiresAt: Date.now() + (leaseMs ?? DEFAULT_LEASE_MS),
+        ...(creditBothPayments === true && { creditBothPayments }),
       })
       return true
     },
@@ -125,23 +136,23 @@ export function memoryStorage(): StorageBackend {
     pendingClaims(): PendingClaim[] {
       return Array.from(claims.entries())
         .filter(([paymentHash]) => !settled.has(paymentHash))
-        .map(([paymentHash, { token, claimedAt }]) => ({
-          paymentHash, token, claimedAt,
-        }))
+        .map(([paymentHash, { leaseExpiresAt: _, ...claim }]) => ({ paymentHash, ...claim }))
     },
 
     hasPendingClaim(paymentHash: string): boolean {
       return claims.has(paymentHash) && !settled.has(paymentHash)
     },
 
-    tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined {
+    tryAcquireRecoveryLease(paymentHash: string, leaseMs: number, creditBothPayments?: boolean): PendingClaim | undefined {
       if (settled.has(paymentHash)) return undefined
       const claim = claims.get(paymentHash)
       if (!claim) return undefined
       if (Date.now() < claim.leaseExpiresAt) return undefined
       // Lease expired — acquire it
       claim.leaseExpiresAt = Date.now() + leaseMs
-      return { paymentHash, token: claim.token, claimedAt: claim.claimedAt }
+      if (creditBothPayments !== true) delete claim.creditBothPayments
+      const { leaseExpiresAt: _, ...rest } = claim
+      return { paymentHash, ...rest }
     },
 
     extendRecoveryLease(paymentHash: string, leaseMs: number): boolean {
@@ -353,6 +364,7 @@ export function memoryStorage(): StorageBackend {
       invoices.clear()
       invoiceIps.clear()
       settled.clear()
+      secondCredit.clear()
       claims.clear()
       sessions.clear()
       receipts.clear()

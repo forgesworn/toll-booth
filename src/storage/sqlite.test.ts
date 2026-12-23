@@ -451,6 +451,103 @@ describe('sqliteStorage', () => {
   })
 })
 
+describe('sqliteStorage second credit', () => {
+  it('opens a database from an earlier version and credits its unfinished claims as one payment', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const first = sqliteStorage({ path })
+      first.storeInvoice('old', 'lnfixture', 100, 'macaroon', 'status')
+      first.close()
+      const old = new Database(path)
+      old.exec(`DROP TABLE claims; CREATE TABLE claims (
+        payment_hash TEXT PRIMARY KEY, token TEXT NOT NULL,
+        claimed_at TEXT NOT NULL DEFAULT (datetime('now')), lease_expires_at TEXT
+      )`)
+      old.prepare('INSERT INTO claims (payment_hash, token) VALUES (?, ?)').run('old', 'cashuA')
+      old.close()
+      for (let i = 0; i < 2; i++) {
+        const storage = sqliteStorage({ path })
+        const claim = { paymentHash: 'old', token: 'cashuA', claimedAt: expect.any(String) }
+        expect(storage.pendingClaims()).toEqual([claim])
+        expect(storage.tryAcquireRecoveryLease('old', -5000, true)).toEqual(claim)
+        storage.close()
+      }
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
+  it('opens a database from an earlier version and allows no second credit for its payments', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const old = new Database(path)
+      old.exec(`CREATE TABLE settlements (
+        payment_hash TEXT PRIMARY KEY, settlement_secret TEXT, settled_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`)
+      old.prepare('INSERT INTO settlements (payment_hash, settlement_secret) VALUES (?, ?)').run('old', 'secret')
+      old.close()
+      for (let i = 0; i < 2; i++) {
+        const storage = sqliteStorage({ path })
+        expect(storage.isSettled('old')).toBe(true)
+        for (const payment of ['cashu', 'lightning'] as const) expect(storage.settleSecondCredit!('old', payment, 5)).toBe(false)
+        expect(storage.balance('old')).toBe(0)
+        storage.close()
+      }
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
+  it('credits once when another process uses the credit first', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-race-'))
+    const path = join(dir, 'ledger.db')
+    const other = sqliteStorage({ path })
+    const prepare = Database.prototype.prepare
+    let overtaken = 0
+    // Let the other connection settle between this one's check and its update
+    const spy = vi.spyOn(Database.prototype, 'prepare').mockImplementation(function (this: Database.Database, sql: string) {
+      const statement = prepare.call(this, sql)
+      if (!/^SELECT 1 FROM settlements .*second_credit/.test(sql)) return statement
+      return {
+        get: (hash: string, payment: string) => {
+          const row = statement.get(hash, payment)
+          if (other.settleSecondCredit!(hash, 'lightning', 5)) overtaken++
+          return row
+        },
+      } as unknown as Database.Statement
+    })
+    const storage = sqliteStorage({ path })
+    spy.mockRestore()
+    try {
+      storage.settleWithCredit('hash', 10, undefined, 'sat', 'lightning')
+      expect(storage.settleSecondCredit!('hash', 'lightning', 5)).toBe(false)
+      expect(overtaken).toBe(1)
+      expect(storage.balance('hash')).toBe(15)
+    } finally {
+      storage.close()
+      other.close()
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('keeps the credit available if adding it fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-atomic-'))
+    const path = join(dir, 'ledger.db')
+    const storage = sqliteStorage({ path })
+    const other = new Database(path)
+    try {
+      storage.settleWithCredit('hash', 10, undefined, 'sat', 'lightning')
+      other.exec("CREATE TRIGGER refuse BEFORE UPDATE ON credits BEGIN SELECT RAISE(ABORT, 'refused'); END")
+      expect(() => storage.settleSecondCredit!('hash', 'lightning', 5)).toThrow('refused')
+      other.exec('DROP TRIGGER refuse')
+      expect(storage.settleSecondCredit!('hash', 'lightning', 5)).toBe(true)
+      expect(storage.balance('hash')).toBe(15)
+    } finally {
+      other.close()
+      storage.close()
+      rmSync(dir, { recursive: true })
+    }
+  })
+})
+
 describe('sqliteStorage session settlement', () => {
   let storage: ReturnType<typeof sqliteStorage>
 

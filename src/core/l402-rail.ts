@@ -3,6 +3,7 @@ import { assertValidRootKey, mintMacaroon, verifyMacaroon } from '../macaroon.js
 import type { StorageBackend } from '../storage/interface.js'
 import type { LightningBackend } from '../types.js'
 import type { TollBoothRequest } from './types.js'
+import { assertSecondCredit } from './cashu-redeem.js'
 import { isValidLightningPreimage } from './preimage.js'
 import type { PaymentRail, PriceInfo, ChallengeFragment, RailVerifyResult } from './payment-rail.js'
 
@@ -13,11 +14,15 @@ export interface L402RailConfig {
   backend?: LightningBackend
   /** Human-readable service name for invoice descriptions. Defaults to 'toll-booth'. */
   serviceName?: string
+  /** As `creditBothPayments` on `Booth`. */
+  creditBothPayments?: boolean
 }
 
 export function createL402Rail(config: L402RailConfig): PaymentRail {
   assertValidRootKey(config.rootKey)
+  assertSecondCredit(config.creditBothPayments, config.storage)
   const { rootKey, storage, defaultAmount, backend } = config
+  const both = config.creditBothPayments === true
   const label = config.serviceName ?? 'toll-booth'
 
   return {
@@ -108,7 +113,16 @@ export function createL402Rail(config: L402RailConfig): PaymentRail {
       let credited = false
       if (!storage.isSettled(paymentHash)) {
         const secret = randomBytes(32).toString('hex')
-        credited = storage.settleWithCredit(paymentHash, creditBalance, secret)
+        // Only a preimage gets here. If a Cashu token for the invoice is being redeemed, that is a
+        // second payment, which the redemption may credit.
+        credited = both
+          ? storage.settleWithCredit(paymentHash, creditBalance, secret, 'sat', 'cashu')
+          : storage.settleWithCredit(paymentHash, creditBalance, secret)
+      }
+      // If a Cashu token settled the invoice first, perhaps just now, credit the Lightning payment
+      // as well. Storage allows that once, and only if the two are known to be separate payments.
+      if (!credited && both && isLightning) {
+        credited = storage.settleSecondCredit?.(paymentHash, 'lightning', creditBalance) ?? false
       }
 
       // Return current balance — engine will debit and check sufficiency

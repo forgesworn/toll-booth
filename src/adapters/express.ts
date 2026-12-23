@@ -7,7 +7,7 @@ import type { CreateInvoiceDeps } from '../core/create-invoice.js'
 import type { InvoiceStatusDeps } from '../core/invoice-status.js'
 import { handleCreateInvoice } from '../core/create-invoice.js'
 import { handleInvoiceStatus, renderInvoiceStatusHtml } from '../core/invoice-status.js'
-import { handleCashuRedeem } from '../core/cashu-redeem.js'
+import { assertSecondCredit, handleCashuRedeem } from '../core/cashu-redeem.js'
 import type { CashuRedeemDeps } from '../core/cashu-redeem.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 import { canonicalisePath, splitRequestTarget } from '../core/request-path.js'
@@ -392,6 +392,7 @@ export function createExpressCreateInvoiceHandler(
  * Uses durable claims and leases to avoid concurrent duplicate redemption.
  */
 export function createExpressCashuHandler(deps: CashuRedeemDeps): RequestHandler {
+  assertSecondCredit(deps.creditBothPayments, deps.storage)
   return async (req: Request, res: Response, _next: NextFunction) => {
     if (rejectOversizedBody(req, res)) return
     const body = req.body ?? {}

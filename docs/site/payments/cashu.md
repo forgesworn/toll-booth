@@ -10,4 +10,10 @@ Choose redemption when the client wants reusable L402 credentials. Implement `re
 
 The booth tracks redemption claims with a lease. The callback must handle an uncertain swap itself. Simulate a crash after settlement and confirm recovery before accepting value. The client uses the returned settlement secret with the macaroon in place of a Lightning preimage.
 
+## If you also accept Lightning
+
+A payer can pay one invoice both ways. By default only the first payment is credited. If your callback swaps the token as above, set `creditBothPayments: true` to credit both. Leave it off if the callback melts the token into the booth's own invoice: that is one payment, and it could be credited twice.
+
+## Tokens sent with the request
+
 If your wallet already sends tokens on the original request, see [xcashu](xcashu.md). An [LNURLcash note](lnurlcash.md) uses a different protocol.

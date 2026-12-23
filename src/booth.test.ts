@@ -559,6 +559,22 @@ describe('Booth', () => {
       booth.close()
     })
 
+    it('recoverPendingClaims does not count a claim that settled another way in the meantime', async () => {
+      const storage = memoryStorage()
+      storage.claimForRedeem('abc123', 'cashuA...', -1)
+      storage.storeInvoice('abc123', '', 1000, 'mac1', 'token1')
+      const booth = new Booth({
+        adapter: 'web-standard', pricing: {}, upstream: 'http://localhost', rootKey: ROOT_KEY, storage,
+        backend: { createInvoice: vi.fn(), checkInvoice: vi.fn() },
+      })
+      expect(await booth.recoverPendingClaims(async () => {
+        storage.settleWithCredit('abc123', 1000)
+        return 500
+      })).toBe(0)
+      expect(storage.balance('abc123')).toBe(1000)
+      booth.close()
+    })
+
     it('recoverPendingClaims preserves claims on transient failure', async () => {
       const redeemCashu = vi.fn().mockRejectedValue(new Error('ECONNREFUSED'))
       const storage = memoryStorage()

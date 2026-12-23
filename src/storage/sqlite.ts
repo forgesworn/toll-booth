@@ -3,9 +3,18 @@ import { timingSafeEqual } from 'node:crypto'
 import { openSqlite } from './sqlite-runtime.js'
 import type { ReceiptRecord } from '../core/receipts.js'
 import type { Currency } from '../core/payment-rail.js'
-import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, Session } from './interface.js'
+import type { StorageBackend, DebitResult, StoredInvoice, PendingClaim, SecondPayment, Session } from './interface.js'
 
 const DEFAULT_LEASE_MS = 30_000
+
+interface ClaimRow { payment_hash: string; token: string; claimed_at: string; credit_both: number | null }
+
+function toPendingClaim(row: ClaimRow): PendingClaim {
+  return {
+    paymentHash: row.payment_hash, token: row.token, claimedAt: row.claimed_at,
+    ...(row.credit_both === 1 && { creditBothPayments: true }),
+  }
+}
 
 export interface SqliteStorageConfig {
   path?: string
@@ -41,7 +50,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     CREATE TABLE IF NOT EXISTS settlements (
       payment_hash TEXT PRIMARY KEY,
       settlement_secret TEXT,
-      settled_at TEXT NOT NULL DEFAULT (datetime('now'))
+      settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+      second_credit TEXT
     )
   `)
 
@@ -50,7 +60,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       payment_hash TEXT PRIMARY KEY,
       token TEXT NOT NULL,
       claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
-      lease_expires_at TEXT
+      lease_expires_at TEXT,
+      credit_both INTEGER
     )
   `)
 
@@ -82,6 +93,13 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     // Column already exists — ignore
   }
 
+  // Migration: add credit_both column. Older claims keep NULL, so they are credited as one payment.
+  try {
+    db.exec('ALTER TABLE claims ADD COLUMN credit_both INTEGER')
+  } catch {
+    // Column already exists; ignore
+  }
+
   // Migration: add status_token column and backfill older rows.
   try {
     db.exec('ALTER TABLE invoices ADD COLUMN status_token TEXT')
@@ -99,6 +117,13 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     db.exec('ALTER TABLE settlements ADD COLUMN settlement_secret TEXT')
   } catch {
     // Column already exists — ignore
+  }
+
+  // Migration: add second_credit column. Older settlements keep NULL, which allows no second credit.
+  try {
+    db.exec('ALTER TABLE settlements ADD COLUMN second_credit TEXT')
+  } catch {
+    // Column already exists; ignore
   }
 
   // Migration: add client_ip column to invoices table.
@@ -217,12 +242,24 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     'SELECT settlement_secret FROM settlements WHERE payment_hash = ?'
   )
 
+  // second_credit is written with the settlement: the payment that may still be credited, or NULL.
+  // It can then change only to 'credited', and never back.
+  const stmtSettleWithSecond = db.prepare(
+    'INSERT OR IGNORE INTO settlements (payment_hash, settlement_secret, second_credit) VALUES (?, ?, ?)'
+  )
+  const stmtHasSecondCredit = db.prepare(
+    'SELECT 1 FROM settlements WHERE payment_hash = ? AND second_credit = ?'
+  )
+  const stmtUseSecondCredit = db.prepare(
+    "UPDATE settlements SET second_credit = 'credited' WHERE payment_hash = ? AND second_credit = ?"
+  )
+
   const stmtClaim = db.prepare(
-    'INSERT OR IGNORE INTO claims (payment_hash, token, lease_expires_at) VALUES (?, ?, ?)'
+    'INSERT OR IGNORE INTO claims (payment_hash, token, lease_expires_at, credit_both) VALUES (?, ?, ?, ?)'
   )
 
   const stmtPendingClaims = db.prepare(`
-    SELECT c.payment_hash, c.token, c.claimed_at
+    SELECT c.payment_hash, c.token, c.claimed_at, c.credit_both
     FROM claims c
     LEFT JOIN settlements s ON c.payment_hash = s.payment_hash
     WHERE s.payment_hash IS NULL
@@ -237,9 +274,10 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     'DELETE FROM claims WHERE payment_hash = ?'
   )
 
+  // One attempt without the option clears credit_both for good
   const stmtTryAcquireRecoveryLease = db.prepare(`
     UPDATE claims
-    SET lease_expires_at = ?
+    SET lease_expires_at = ?, credit_both = CASE WHEN ? THEN credit_both END
     WHERE payment_hash = ?
       AND (lease_expires_at IS NULL OR datetime(lease_expires_at) <= datetime('now'))
       AND payment_hash NOT IN (SELECT payment_hash FROM settlements)
@@ -254,7 +292,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   `)
 
   const stmtGetClaim = db.prepare(
-    'SELECT payment_hash, token, claimed_at FROM claims WHERE payment_hash = ?'
+    'SELECT payment_hash, token, claimed_at, credit_both FROM claims WHERE payment_hash = ?'
   )
 
   const stmtPruneInvoices = db.prepare(`
@@ -281,19 +319,19 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       OR julianday(COALESCE(lease_expires_at, claimed_at)) < julianday(?)
   `)
 
-  const txnClaimForRedeem = db.transaction((paymentHash: string, token: string, leaseExpiresAt: string) => {
+  const txnClaimForRedeem = db.transaction((paymentHash: string, token: string, leaseExpiresAt: string, creditBothPayments: boolean) => {
     // Reject if already settled
     if (stmtIsSettled.get(paymentHash)) return false
     // Another process may have pruned the invoice, and then the payer could not get a token for it
     if (!stmtGetInvoice.get(paymentHash)) return false
     // Try to claim (INSERT OR IGNORE — fails silently if already claimed)
-    const r = stmtClaim.run(paymentHash, token, leaseExpiresAt)
+    const r = stmtClaim.run(paymentHash, token, leaseExpiresAt, creditBothPayments ? 1 : null)
     return r.changes > 0
   })
 
-  const txnSettleWithCredit = db.transaction((paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat') => {
+  const txnSettleWithCredit = db.transaction((paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat', secondPayment?: SecondPayment) => {
     if (amount < 0) throw new RangeError('settleWithCredit amount must not be negative')
-    const r = stmtSettle.run(paymentHash, settlementSecret ?? null)
+    const r = stmtSettleWithSecond.run(paymentHash, settlementSecret ?? null, secondPayment ?? null)
     if (r.changes > 0) {
       if (currency === 'usd') {
         stmtCreditUsd.run(paymentHash, amount)
@@ -306,20 +344,17 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
     return false
   })
 
-  const txnTryAcquireRecoveryLease = db.transaction((paymentHash: string, leaseExpiresAt: string): PendingClaim | undefined => {
-    const r = stmtTryAcquireRecoveryLease.run(leaseExpiresAt, paymentHash)
+  const txnSettleSecondCredit = db.transaction((paymentHash: string, payment: SecondPayment, amount: number) => {
+    if (stmtUseSecondCredit.run(paymentHash, payment).changes === 0) return false
+    stmtCreditSat.run(paymentHash, amount, amount)
+    return true
+  })
+
+  const txnTryAcquireRecoveryLease = db.transaction((paymentHash: string, leaseExpiresAt: string, creditBothPayments: boolean): PendingClaim | undefined => {
+    const r = stmtTryAcquireRecoveryLease.run(leaseExpiresAt, creditBothPayments ? 1 : 0, paymentHash)
     if (r.changes === 0) return undefined
-    const row = stmtGetClaim.get(paymentHash) as {
-      payment_hash: string
-      token: string
-      claimed_at: string
-    } | undefined
-    if (!row) return undefined
-    return {
-      paymentHash: row.payment_hash,
-      token: row.token,
-      claimedAt: row.claimed_at,
-    }
+    const row = stmtGetClaim.get(paymentHash) as ClaimRow | undefined
+    return row && toPendingClaim(row)
   })
 
   const stmtAdjustCreditsSat = db.prepare(`
@@ -544,8 +579,8 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       return !!stmtIsSettled.get(paymentHash)
     },
 
-    settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat'): boolean {
-      return txnSettleWithCredit(paymentHash, amount, settlementSecret, currency)
+    settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency: Currency = 'sat', secondPayment?: SecondPayment): boolean {
+      return txnSettleWithCredit(paymentHash, amount, settlementSecret, currency, secondPayment)
     },
 
     getSettlementSecret(paymentHash: string): string | undefined {
@@ -557,32 +592,30 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       repairSecret.run(secret, paymentHash, paymentHash, paymentHash)
     },
 
-    claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean {
+    settleSecondCredit(paymentHash: string, payment: SecondPayment, amount: number): boolean {
+      if (amount < 0) throw new RangeError('settleSecondCredit amount must not be negative')
+      // Every request with a Lightning credential comes here, so take the write lock only when needed
+      if (!stmtHasSecondCredit.get(paymentHash, payment)) return false
+      return txnSettleSecondCredit(paymentHash, payment, amount)
+    },
+
+    claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean {
       const ms = leaseMs ?? DEFAULT_LEASE_MS
       const leaseExpiresAt = new Date(Date.now() + ms).toISOString()
-      return txnClaimForRedeem(paymentHash, token, leaseExpiresAt)
+      return txnClaimForRedeem(paymentHash, token, leaseExpiresAt, creditBothPayments === true)
     },
 
     pendingClaims(): PendingClaim[] {
-      const rows = stmtPendingClaims.all() as Array<{
-        payment_hash: string
-        token: string
-        claimed_at: string
-      }>
-      return rows.map((r) => ({
-        paymentHash: r.payment_hash,
-        token: r.token,
-        claimedAt: r.claimed_at,
-      }))
+      return (stmtPendingClaims.all() as ClaimRow[]).map(toPendingClaim)
     },
 
     hasPendingClaim(paymentHash: string): boolean {
       return stmtHasPendingClaim.get(paymentHash) !== undefined
     },
 
-    tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined {
+    tryAcquireRecoveryLease(paymentHash: string, leaseMs: number, creditBothPayments?: boolean): PendingClaim | undefined {
       const leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString()
-      return txnTryAcquireRecoveryLease(paymentHash, leaseExpiresAt)
+      return txnTryAcquireRecoveryLease(paymentHash, leaseExpiresAt, creditBothPayments === true)
     },
 
     extendRecoveryLease(paymentHash: string, leaseMs: number): boolean {

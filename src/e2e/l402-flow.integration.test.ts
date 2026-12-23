@@ -3,7 +3,8 @@
 // End-to-end test of the L402 payment flow against real LND nodes.
 // Skipped by default — run via: npm run test:integration
 //
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, afterAll, beforeAll, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import { Booth } from '../booth.js'
 import { lndBackend } from '../backends/lnd.js'
@@ -58,14 +59,14 @@ describe.skipIf(!hasCredentials)('L402 end-to-end flow', () => {
     }
   }
 
+  beforeAll(setup)
+
   afterAll(() => {
     booth?.close()
     upstreamServer?.close()
   })
 
   it('complete L402 flow: 402 → pay → authorise → proxy', async () => {
-    await setup()
-
     // 1. Request priced endpoint — get 402
     const challengeRes = await request('/api/route')
     expect(challengeRes.status).toBe(402)
@@ -180,5 +181,73 @@ describe.skipIf(!hasCredentials)('L402 end-to-end flow', () => {
         .toMatchObject({ status: 'success', reference: request.methodDetails.paymentHash, challengeId: challenge.id })
       expect((await call(headers)).status).toBe(402)
     } finally { charge.close() }
+  }, 60_000)
+
+  // The Cashu mint is simulated: `melt` pays the booth's own invoice, `swap` does not touch it.
+  // `race` pays over Lightning, and uses the preimage, while the token is being swapped.
+  it.each([
+    { name: 'credits both payments, if told to, when Lightning follows a swapped Cashu token', order: ['swap', 'pay'], creditBothPayments: true, redeemed: 1, total: 2000 },
+    { name: 'credits both payments, if told to, when Lightning is used during the swap', order: ['race'], creditBothPayments: true, redeemed: 1, total: 2000 },
+    { name: 'credits the first payment by default when Lightning follows a swapped Cashu token', order: ['swap', 'pay'], redeemed: 1, total: 1000 },
+    { name: 'credits once when the Cashu token is melted into the invoice', order: ['melt'], redeemed: 1, total: 1000 },
+    { name: 'credits both payments, if told to, when a swapped Cashu token follows Lightning', order: ['pay', 'swap'], creditBothPayments: true, redeemed: 1, total: 2000 },
+    { name: 'credits the first payment by default when a swapped Cashu token follows Lightning', order: ['pay', 'swap'], redeemed: 1, total: 1000 },
+    { name: 'credits the Lightning payment when a Cashu token cannot be melted into the paid invoice', order: ['pay', 'melt'], redeemed: 1, total: 1000 },
+  ])('$name', async ({ order, creditBothPayments, redeemed, total }) => {
+    const bob = lndBackend({ url: bobUrl!, macaroon: bobMacaroon! })
+    let invoice = ''
+    let preimage = ''
+    let redemptions = 0
+    const alice = lndBackend({ url: aliceUrl!, macaroon: aliceMacaroon! })
+    const pay = async () => {
+      ({ preimage } = await bob.sendPayment!(invoice))
+      const paymentHash = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest('hex')
+      await vi.waitFor(async () => expect((await alice.checkInvoice(paymentHash)).paid).toBe(true), { timeout: 10_000, interval: 200 })
+    }
+    let macaroon = ''
+    const use = (secret: string) => both.middleware(new Request('https://api.test/data', {
+      headers: { Authorization: `L402 ${macaroon}:${secret}` },
+    }))
+    let spent = 0
+    const both = new Booth({
+      adapter: 'web-standard', backend: alice,
+      upstream: 'http://127.0.0.1:' + upstreamPort, storage: memoryStorage(), pricing: { '/data': 10 },
+      rootKey: 'd'.repeat(64), defaultInvoiceAmount: 1000, getClientIp: () => '127.0.0.1',
+      redeemCashu: async () => {
+        redemptions++
+        if (!order.includes('swap')) await pay()
+        if (order.includes('race')) { expect((await use(preimage)).status).toBe(200); spent += 10 }
+        return 1000
+      },
+      creditBothPayments,
+    })
+    try {
+      const { l402 } = await (await both.middleware(new Request('https://api.test/data'))).json() as {
+        l402: { invoice: string; macaroon: string; payment_hash: string; payment_url: string }
+      }
+      ;({ invoice, macaroon } = l402)
+      const statusToken = new URL(l402.payment_url, 'https://api.test').searchParams.get('token')
+      let suffix = ''
+      for (const step of order) {
+        if (step === 'pay') { await pay(); continue }
+        const response = await both.cashuRedeemHandler!(new Request('https://api.test/cashu-redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: 'cashuA', paymentHash: l402.payment_hash, statusToken }),
+        }))
+        // The node refuses to pay an invoice twice, so that redemption stays pending
+        const refused = step === 'melt' && order.includes('pay')
+        expect(response.status).toBe(refused ? 202 : 200)
+        if (!refused) suffix = (await response.json() as { token_suffix: string }).token_suffix
+      }
+      expect(redemptions).toBe(redeemed)
+
+      for (const secret of [suffix, preimage, preimage, suffix].filter(Boolean)) {
+        const response = await use(secret)
+        expect(response.status).toBe(200)
+        spent += 10
+        if (secret === preimage) expect(Number(response.headers.get('X-Credit-Balance'))).toBe(total - spent)
+      }
+    } finally { both.close() }
   }, 60_000)
 })

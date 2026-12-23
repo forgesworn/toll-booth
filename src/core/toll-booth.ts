@@ -109,6 +109,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       defaultAmount,
       backend: config.backend,
       serviceName: config.serviceName,
+      creditBothPayments: config.creditBothPayments,
     }),
   ]
   if (config.openApi && !config.openApi.openapi.startsWith('3.1.')) throw new Error('Expected OpenAPI 3.1')

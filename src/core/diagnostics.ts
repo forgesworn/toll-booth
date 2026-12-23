@@ -7,6 +7,8 @@ const diagnostics = {
   upstream: ['error', 'Unexpected error in middleware'],
   cashuRedeem: ['error', 'Cashu redemption failed'],
   cashuMismatch: ['warn', 'Cashu redeem amount mismatch'],
+  paidTwice: ['warn', 'An invoice redeemed with Cashu is also paid over Lightning. Unless redeemCashu pays that invoice itself, the payer has paid twice. Check whether both payments were credited.'],
+  secondCredit: ['error', 'Could not credit a Cashu token for an invoice also paid over Lightning. The token is spent, so reconcile the payment.'],
   cashuRecovery: ['warn', 'Cashu recovery failed'],
   cashuOverpayment: ['warn', 'Cashu recovery rejected an overpayment'],
   xcashuHandover: ['error', 'xcashu: onProofsReceived failed. The received proofs may be lost.'],

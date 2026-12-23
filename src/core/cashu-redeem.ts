@@ -1,7 +1,9 @@
 import { report } from './diagnostics.js'
 import { observe } from './observe.js'
 import { randomBytes } from 'node:crypto'
-import type { StorageBackend } from '../storage/interface.js'
+import { reportIfPaidTwice } from './check-invoice.js'
+import type { PendingClaim, StorageBackend } from '../storage/interface.js'
+import type { LightningBackend } from '../types.js'
 import type { CashuRedeemRequest, CashuRedeemResult } from './types.js'
 import { PAYMENT_HASH_RE } from './types.js'
 
@@ -9,6 +11,10 @@ export const REDEEM_LEASE_MS = 30_000
 const REDEEM_LEASE_RENEW_MS = Math.max(1_000, Math.floor(REDEEM_LEASE_MS / 2))
 
 export interface CashuRedeemDeps {
+  /** The backend that issued the invoices. With it, a warning is printed if an invoice was paid both ways. */
+  backend?: LightningBackend
+  /** As `creditBothPayments` on `Booth`. Set it only if `redeem` never pays the booth's own invoice. */
+  creditBothPayments?: boolean
   onSettled?: (event: { paymentHash: string; credited: number }) => void
   redeem: (token: string, paymentHash: string) => Promise<number>
   storage: StorageBackend
@@ -20,6 +26,58 @@ export function invoiceSecret(storage: StorageBackend, paymentHash: string): str
   if (secret !== undefined || !storage.repairInvoiceSecret) return secret
   storage.repairInvoiceSecret(paymentHash, randomBytes(32).toString('hex'))
   return storage.getSettlementSecret(paymentHash)
+}
+
+/** Without the method a second payment would be lost silently, so refuse the setting at startup. */
+export function assertSecondCredit(creditBothPayments: boolean | undefined, storage: StorageBackend): void {
+  if (creditBothPayments === true && !storage.settleSecondCredit) {
+    throw new Error('creditBothPayments requires storage with settleSecondCredit()')
+  }
+}
+
+/** Take over a claim whose last redemption attempt ended without a result. */
+export function acquireClaim(
+  { creditBothPayments, storage }: Omit<CashuRedeemDeps, 'redeem'>,
+  paymentHash: string,
+): PendingClaim | undefined {
+  return creditBothPayments === true
+    ? storage.tryAcquireRecoveryLease(paymentHash, REDEEM_LEASE_MS, true)
+    : storage.tryAcquireRecoveryLease(paymentHash, REDEEM_LEASE_MS)
+}
+
+/**
+ * Credit a token that `redeem` has accepted, once. The amount must have been checked already.
+ * `added` is false if the invoice was settled in the meantime and nothing more may be credited.
+ */
+export function creditRedemption(
+  deps: Omit<CashuRedeemDeps, 'redeem'>,
+  claim: Pick<PendingClaim, 'paymentHash' | 'creditBothPayments'>,
+  bolt11: string | undefined,
+  credited: number,
+): { added: boolean; tokenSuffix: string } {
+  const { backend, storage } = deps
+  const { paymentHash } = claim
+  // Crediting both is safe only if no attempt to redeem this claim can have paid the invoice. The
+  // setting alone does not say so: the claim may date from before the operator turned it on.
+  const both = deps.creditBothPayments === true && claim.creditBothPayments === true
+  const secret = randomBytes(32).toString('hex')
+  const settled = both
+    ? storage.settleWithCredit(paymentHash, credited, secret, 'sat', 'lightning')
+    : storage.settleWithCredit(paymentHash, credited, secret)
+  let added = settled
+  if (!settled && both) {
+    // Either the payer used a Lightning preimage during the redemption, or another worker has
+    // finished this same claim. Storage knows which, and allows a second credit only for the first.
+    try {
+      added = storage.settleSecondCredit?.(paymentHash, 'cashu', credited) ?? false
+    } catch {
+      report('secondCredit')
+    }
+  }
+  if (added) observe(deps.onSettled, { paymentHash, credited })
+  // The payer is waiting for the credential, and this only informs the operator
+  if (backend && bolt11) void reportIfPaidTwice(backend, paymentHash)
+  return { added, tokenSuffix: settled ? secret : invoiceSecret(storage, paymentHash) ?? '' }
 }
 
 export async function handleCashuRedeem(
@@ -49,8 +107,13 @@ export async function handleCashuRedeem(
       }
     }
 
-    // Try to claim exclusively before the irreversible external redeem call.
-    if (!deps.storage.claimForRedeem(paymentHash, token, REDEEM_LEASE_MS)) {
+    // Try to claim exclusively before the irreversible external redeem call. Nothing slow may come
+    // before it: until there is a claim, other pages still invite the payer to pay the invoice.
+    const claim = { paymentHash, creditBothPayments: deps.creditBothPayments === true && !!invoice.bolt11 }
+    const claimed = claim.creditBothPayments
+      ? deps.storage.claimForRedeem(paymentHash, token, REDEEM_LEASE_MS, true)
+      : deps.storage.claimForRedeem(paymentHash, token, REDEEM_LEASE_MS)
+    if (!claimed) {
       // Already settled — idempotent success
       if (deps.storage.isSettled(paymentHash)) {
         return {
@@ -62,7 +125,7 @@ export async function handleCashuRedeem(
 
       // Retry an expired lease. This is only correct when the redeem
       // implementation is idempotent for the same paymentHash.
-      const pendingClaim = deps.storage.tryAcquireRecoveryLease(paymentHash, REDEEM_LEASE_MS)
+      const pendingClaim = acquireClaim(deps, paymentHash)
       if (pendingClaim) {
         try {
           const credited = await withLeaseKeepAlive(deps.storage, paymentHash, () =>
@@ -74,14 +137,8 @@ export async function handleCashuRedeem(
           if (invoice.amountSats !== undefined && credited > invoice.amountSats) {
             return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
           }
-          const settlementSecret = randomBytes(32).toString('hex')
-          const newlySettled = deps.storage.settleWithCredit(paymentHash, credited, settlementSecret)
-          if (newlySettled) observe(deps.onSettled, { paymentHash, credited })
-          return {
-            success: true,
-            credited: newlySettled ? credited : 0,
-            tokenSuffix: newlySettled ? settlementSecret : invoiceSecret(deps.storage, paymentHash) ?? '',
-          }
+          const { added, tokenSuffix } = creditRedemption(deps, pendingClaim, invoice.bolt11, credited)
+          return { success: true, credited: added ? credited : 0, tokenSuffix }
         } catch {
           return { success: false, state: 'pending', retryAfterMs: 2000 }
         }
@@ -109,14 +166,8 @@ export async function handleCashuRedeem(
           return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
         }
       }
-      const settlementSecret = randomBytes(32).toString('hex')
-      const newlySettled = deps.storage.settleWithCredit(paymentHash, credited, settlementSecret)
-      if (newlySettled) observe(deps.onSettled, { paymentHash, credited })
-      return {
-        success: true,
-        credited: newlySettled ? credited : 0,
-        tokenSuffix: newlySettled ? settlementSecret : invoiceSecret(deps.storage, paymentHash) ?? '',
-      }
+      const { added, tokenSuffix } = creditRedemption(deps, claim, invoice.bolt11, credited)
+      return { success: true, credited: added ? credited : 0, tokenSuffix }
     } catch {
       return { success: false, state: 'pending', retryAfterMs: 2000 }
     }

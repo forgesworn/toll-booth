@@ -110,6 +110,8 @@ export interface TollBoothCoreConfig extends PricingOptions {
    */
   invoiceRateLimit?: { maxPendingPerIp: number }
   rails?: PaymentRail[]
+  /** As on `Booth`, for the default L402 rail. If you pass `rails`, set it on `createL402Rail()`. */
+  creditBothPayments?: boolean
   normalisedPricing?: Record<string, PriceInfo>
   /** Human-readable service name for invoice descriptions. Defaults to 'toll-booth'. */
   serviceName?: string

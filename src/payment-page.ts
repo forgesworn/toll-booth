@@ -246,7 +246,7 @@ function clientScript(): string {
   // This page only ever deals with one invoice. Choosing another amount opens another page.
   //
   // A Lightning invoice can only be paid once, so trying it again is safe. Paying it with
-  // both Lightning and Cashu is not: the customer pays twice and is credited once.
+  // both Lightning and Cashu is not: the customer pays twice, and may be credited once.
   var paid = card.dataset.paid === 'true';   // payment confirmed; never goes back
   var completed = false;      // the token is on screen
   var creditHtml = '', tokens = [], copyHtml = '';  // what is there
