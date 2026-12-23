@@ -230,6 +230,7 @@ describe('rootKey entropy detection', () => {
         upstream: 'http://localhost:9999',
         pricing: { '/api': 10 },
         rootKey: '00ff'.repeat(16),
+        storage: memoryStorage(),
       })
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('low entropy'))
       booth.close()
@@ -247,6 +248,7 @@ describe('rootKey entropy detection', () => {
         upstream: 'http://localhost:9999',
         pricing: { '/api': 10 },
         rootKey: randomBytes(32).toString('hex'),
+        storage: memoryStorage(),
       })
       // Should not have warned about entropy
       const entropyCalls = warn.mock.calls.filter(c =>
