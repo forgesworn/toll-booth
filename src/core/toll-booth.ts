@@ -161,6 +161,19 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
   const MAX_SEEN_PAYMENTS = 10_000
   const seenPayments = new Set<string>()
 
+  /** Reports a payment to onPayment, once per payment id. */
+  function reportPayment(paymentHash: string, amount: number, currency: Currency, rail: string): void {
+    if (seenPayments.has(paymentHash)) return
+    if (seenPayments.size >= MAX_SEEN_PAYMENTS) {
+      seenPayments.delete(seenPayments.values().next().value as string)
+    }
+    seenPayments.add(paymentHash)
+    observe(config.onPayment, {
+      timestamp: new Date().toISOString(), paymentHash, rail, amount,
+      amountSats: currency === 'sat' ? amount : 0, currency,
+    })
+  }
+
   function recordEstimate(paymentHash: string, cost: number, currency: Currency, rail: string, endpoint: string): string {
     if (estimatedCosts.size >= MAX_ESTIMATED_COSTS) {
       const now = Date.now()
@@ -423,6 +436,14 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
           }
 
           if (result.authenticated) {
+            // The rail has already stored this credit, so report it even if this request is then
+            // refused, for example because it costs more. A per-request payment is not used up
+            // until the debit below, so a refused one must not be reported.
+            const settlement = result.settlement
+            if (settlement && result.mode !== 'per-request') {
+              reportPayment(settlement.id, settlement.amount, result.currency, rail.type)
+            }
+
             if (result.mode === 'session' && result.sessionClosed) {
               return { action: 'respond', status: 200,
                 headers: { ...result.responseHeaders, 'Cache-Control': 'private, no-store' },
@@ -477,23 +498,13 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
                 ? storage.balance(result.paymentId, result.currency)
                 : undefined
 
-            // Fire onPayment once per payment id (first time seen)
-            const settlement = result.settlement
-            const paymentHash = settlement?.id ?? result.paymentId
-            if (settlement !== null && !seenPayments.has(paymentHash)) {
-              if (seenPayments.size >= MAX_SEEN_PAYMENTS) {
-                seenPayments.delete(seenPayments.values().next().value as string)
-              }
-              seenPayments.add(paymentHash)
-              const creditedAmount = settlement?.amount ?? result.amountPaid ?? ((remaining ?? 0) + cost)
-              observe(config.onPayment, {
-                timestamp: new Date().toISOString(),
-                paymentHash,
-                rail: rail.type,
-                amount: creditedAmount,
-                amountSats: result.currency === 'sat' ? creditedAmount : 0,
-                currency: result.currency,
-              })
+            // Per-request payments, and rails that do not say what they settled
+            if (settlement === undefined || (settlement && result.mode === 'per-request')) {
+              reportPayment(
+                settlement?.id ?? result.paymentId,
+                settlement?.amount ?? result.amountPaid ?? ((remaining ?? 0) + cost),
+                result.currency, rail.type,
+              )
             }
 
             // Only a credit balance can be reconciled: per-request payments

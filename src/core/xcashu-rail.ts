@@ -131,10 +131,9 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
       // Settle credit if storage available. The payer's token is spent by now,
       // so a failed write is logged and rethrown: a server error, not a fresh
       // offer that would invite the client to pay again.
+      let credited: boolean
       try {
-        if (storage && !storage.isSettled(paymentId)) {
-          storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
-        }
+        credited = !storage || storage.settleWithCredit(paymentId, creditedAmount, settlementSecret, unit)
       } catch (error) {
         report('xcashuCredit')
         throw error
@@ -146,6 +145,7 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
         mode: 'credit',
         currency: unit,
         creditBalance: creditedAmount,
+        settlement: credited ? { id: paymentId, amount: creditedAmount } : null,
       }
     },
   }

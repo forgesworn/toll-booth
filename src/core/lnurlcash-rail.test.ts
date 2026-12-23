@@ -175,6 +175,7 @@ describe('lnurlcash-rail', () => {
       expect(result.currency).toBe('sat')
       expect(result.creditBalance).toBe(21)
       expect(result.paymentId).toMatch(/^[0-9a-f]{64}$/)
+      expect(result.settlement).toEqual({ id: result.paymentId, amount: 21 })
       expect(storage.isSettled(result.paymentId)).toBe(true)
       expect(storage.balance(result.paymentId, 'sat')).toBe(21)
     })

@@ -238,6 +238,7 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
             mode: 'credit',
             currency: unit,
             creditBalance: creditedSats,
+            settlement: { id: paymentId, amount: creditedSats },
           }
         } finally {
           handOver(rotated.k1, info.maxWithdrawable, certificate)
