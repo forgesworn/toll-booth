@@ -1,3 +1,11 @@
+## 7.3.0 (2026-12-24)
+
+### Features
+
+- add an option to credit both payments of an invoice (#167)
+
+
+
 ## 7.2.0 (2026-12-24)
 
 ### Features
