@@ -62,7 +62,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
       token TEXT NOT NULL,
       claimed_at TEXT NOT NULL DEFAULT (datetime('now')),
       lease_expires_at TEXT,
-      credit_both INTEGER
+      credit_both TEXT
     )
   `)
 
@@ -87,79 +87,43 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   `)
   const readUsage = db.prepare('SELECT rail, currency, payments, credited, requests, consumed, refunded FROM usage_totals ORDER BY rail, currency')
 
-  // Migration: add lease_expires_at column if upgrading from older schema
-  try {
-    db.exec('ALTER TABLE claims ADD COLUMN lease_expires_at TEXT')
-  } catch {
-    // Column already exists — ignore
+  // All or nothing: a trigger without the column it writes to would stop every version from
+  // deleting claims. An error leaves the database as it was, and the booth does not start.
+  const hasColumn = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?')
+  const addColumn = (table: string, column: string, type: string) => {
+    if (!hasColumn.get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
   }
+  db.transaction(() => {
+    addColumn('claims', 'lease_expires_at', 'TEXT')
+    // The lease for which a second credit is allowed. Earlier versions change only lease_expires_at,
+    // so the two differ once one of them has taken over the claim. Older claims keep NULL.
+    addColumn('claims', 'credit_both', 'TEXT')
 
-  // Migration: add credit_both column. Older claims keep NULL, so they are credited as one payment.
-  try {
-    db.exec('ALTER TABLE claims ADD COLUMN credit_both INTEGER')
-  } catch {
-    // Column already exists; ignore
-  }
+    addColumn('invoices', 'status_token', 'TEXT')
+    db.exec(`
+      UPDATE invoices
+      SET status_token = lower(hex(randomblob(32)))
+      WHERE status_token IS NULL OR status_token = ''
+    `)
+    // 1 while no claim on the invoice has been deleted. Earlier versions deleted claims without a
+    // trace, so invoices stored by them keep NULL.
+    addColumn('invoices', 'claims_kept', 'INTEGER')
+    // A trigger, so that it also works when an earlier version opens this database and cleans up
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS claim_deleted AFTER DELETE ON claims
+      BEGIN UPDATE invoices SET claims_kept = NULL WHERE payment_hash = OLD.payment_hash; END
+    `)
+    addColumn('invoices', 'client_ip', 'TEXT')
 
-  // Migration: add status_token column and backfill older rows.
-  try {
-    db.exec('ALTER TABLE invoices ADD COLUMN status_token TEXT')
-  } catch {
-    // Column already exists — ignore
-  }
-  db.exec(`
-    UPDATE invoices
-    SET status_token = lower(hex(randomblob(32)))
-    WHERE status_token IS NULL OR status_token = ''
-  `)
+    addColumn('settlements', 'settlement_secret', 'TEXT')
+    // Older settlements keep NULL, which allows no second credit
+    addColumn('settlements', 'second_credit', 'TEXT')
 
-  // Migration: add claims_kept column. It is 1 while no claim on the invoice has been deleted.
-  // Earlier versions deleted claims without a trace, so invoices stored by them keep NULL.
-  try {
-    db.exec('ALTER TABLE invoices ADD COLUMN claims_kept INTEGER')
-  } catch {
-    // Column already exists; ignore
-  }
-  // A trigger, so that it also works when an earlier version opens this database and cleans up
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS claim_deleted AFTER DELETE ON claims
-    BEGIN UPDATE invoices SET claims_kept = NULL WHERE payment_hash = OLD.payment_hash; END
-  `)
-
-  // Migration: add settlement_secret column to older schemas.
-  try {
-    db.exec('ALTER TABLE settlements ADD COLUMN settlement_secret TEXT')
-  } catch {
-    // Column already exists — ignore
-  }
-
-  // Migration: add second_credit column. Older settlements keep NULL, which allows no second credit.
-  try {
-    db.exec('ALTER TABLE settlements ADD COLUMN second_credit TEXT')
-  } catch {
-    // Column already exists; ignore
-  }
-
-  // Migration: add client_ip column to invoices table.
-  try {
-    db.exec('ALTER TABLE invoices ADD COLUMN client_ip TEXT')
-  } catch {
-    // Column already exists — ignore
-  }
-
-  // Migration: add dual-currency balance columns to credits table.
-  try {
-    db.exec('ALTER TABLE credits ADD COLUMN balance_sats INTEGER NOT NULL DEFAULT 0')
-  } catch {
-    // Column already exists — ignore
-  }
-  try {
-    db.exec('ALTER TABLE credits ADD COLUMN balance_usd INTEGER NOT NULL DEFAULT 0')
-  } catch {
-    // Column already exists — ignore
-  }
-  // Copy legacy balance into balance_sats for existing rows.
-  db.exec('UPDATE credits SET balance_sats = balance WHERE balance > 0 AND balance_sats = 0')
+    addColumn('credits', 'balance_sats', 'INTEGER NOT NULL DEFAULT 0')
+    addColumn('credits', 'balance_usd', 'INTEGER NOT NULL DEFAULT 0')
+    // Copy legacy balance into balance_sats for existing rows.
+    db.exec('UPDATE credits SET balance_sats = balance WHERE balance > 0 AND balance_sats = 0')
+  }).immediate()
 
   // Migration: add sessions table.
   db.exec(`
@@ -261,7 +225,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   // It can then change only to 'credited', and never back.
   const stmtSettleWithSecond = db.prepare(`
     INSERT OR IGNORE INTO settlements (payment_hash, settlement_secret, second_credit)
-    VALUES (@hash, @secret, (SELECT @second FROM claims WHERE payment_hash = @hash AND credit_both = 1))
+    VALUES (@hash, @secret, (SELECT @second FROM claims WHERE payment_hash = @hash AND credit_both = lease_expires_at))
   `)
   const stmtHasSecondCredit = db.prepare(
     'SELECT 1 FROM settlements WHERE payment_hash = ? AND second_credit = ?'
@@ -273,11 +237,11 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   // An earlier claim that was deleted may have been made without the option, so claims_kept counts too
   const stmtClaim = db.prepare(`
     INSERT OR IGNORE INTO claims (payment_hash, token, lease_expires_at, credit_both)
-    VALUES (@hash, @token, @lease, (SELECT 1 FROM invoices WHERE @both AND payment_hash = @hash AND claims_kept = 1))
+    VALUES (@hash, @token, @lease, (SELECT @lease FROM invoices WHERE @both AND payment_hash = @hash AND claims_kept = 1))
   `)
 
   const stmtPendingClaims = db.prepare(`
-    SELECT c.payment_hash, c.token, c.claimed_at, c.credit_both
+    SELECT c.payment_hash, c.token, c.claimed_at, c.credit_both = c.lease_expires_at AS credit_both
     FROM claims c
     LEFT JOIN settlements s ON c.payment_hash = s.payment_hash
     WHERE s.payment_hash IS NULL
@@ -295,22 +259,22 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   // One attempt without the option clears credit_both for good
   const stmtTryAcquireRecoveryLease = db.prepare(`
     UPDATE claims
-    SET lease_expires_at = ?, credit_both = CASE WHEN ? THEN credit_both END
-    WHERE payment_hash = ?
+    SET lease_expires_at = @lease, credit_both = CASE WHEN @both AND credit_both = lease_expires_at THEN @lease END
+    WHERE payment_hash = @hash
       AND (lease_expires_at IS NULL OR datetime(lease_expires_at) <= datetime('now'))
       AND payment_hash NOT IN (SELECT payment_hash FROM settlements)
   `)
 
   const stmtExtendRecoveryLease = db.prepare(`
     UPDATE claims
-    SET lease_expires_at = ?
-    WHERE payment_hash = ?
+    SET lease_expires_at = @lease, credit_both = CASE WHEN credit_both = lease_expires_at THEN @lease END
+    WHERE payment_hash = @hash
       AND datetime(lease_expires_at) > datetime('now')
       AND payment_hash NOT IN (SELECT payment_hash FROM settlements)
   `)
 
   const stmtGetClaim = db.prepare(
-    'SELECT payment_hash, token, claimed_at, credit_both FROM claims WHERE payment_hash = ?'
+    'SELECT payment_hash, token, claimed_at, credit_both = lease_expires_at AS credit_both FROM claims WHERE payment_hash = ?'
   )
 
   const stmtPruneInvoices = db.prepare(`
@@ -369,7 +333,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
   })
 
   const txnTryAcquireRecoveryLease = db.transaction((paymentHash: string, leaseExpiresAt: string, creditBothPayments: boolean): PendingClaim | undefined => {
-    const r = stmtTryAcquireRecoveryLease.run(leaseExpiresAt, creditBothPayments ? 1 : 0, paymentHash)
+    const r = stmtTryAcquireRecoveryLease.run({ hash: paymentHash, lease: leaseExpiresAt, both: creditBothPayments ? 1 : 0 })
     if (r.changes === 0) return undefined
     const row = stmtGetClaim.get(paymentHash) as ClaimRow | undefined
     return row && toPendingClaim(row)
@@ -639,7 +603,7 @@ export function sqliteStorage(config?: SqliteStorageConfig): StorageBackend {
 
     extendRecoveryLease(paymentHash: string, leaseMs: number): boolean {
       const leaseExpiresAt = new Date(Date.now() + leaseMs).toISOString()
-      const result = stmtExtendRecoveryLease.run(leaseExpiresAt, paymentHash)
+      const result = stmtExtendRecoveryLease.run({ hash: paymentHash, lease: leaseExpiresAt })
       return result.changes > 0
     },
 

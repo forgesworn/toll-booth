@@ -107,7 +107,7 @@ export interface StorageBackend {
    */
   tryAcquireRecoveryLease(paymentHash: string, leaseMs: number, creditBothPayments?: boolean): PendingClaim | undefined
   /**
-   * Extend an active lease on a pending claim.
+   * Extend an active lease on a pending claim, and leave its `creditBothPayments` as it is.
    * Returns true if extended, false if missing/settled/expired.
    */
   extendRecoveryLease(paymentHash: string, leaseMs: number): boolean

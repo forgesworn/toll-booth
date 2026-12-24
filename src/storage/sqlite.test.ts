@@ -132,7 +132,10 @@ describe('sqliteStorage', () => {
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(false)
   })
 
-  it('claimForRedeem waits while another connection writes', async () => {
+  it.each<[string, (path: string) => unknown]>([
+    ['claimForRedeem', () => storage.claimForRedeem('hash1', 'token1')],
+    ['opening the database', path => { sqliteStorage({ path }).close(); return true }],
+  ])('%s waits while another connection writes', async (_name, action) => {
     const dir = mkdtempSync(join(tmpdir(), 'booth-claim-'))
     const path = join(dir, 'ledger.db')
     storage = sqliteStorage({ path })
@@ -147,7 +150,7 @@ describe('sqliteStorage', () => {
     try {
       const exited = new Promise(resolve => worker.once('exit', resolve))
       await new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject))
-      expect(storage.claimForRedeem('hash1', 'token1')).toBe(true)
+      expect(action(path)).toBe(true)
       await exited
     } finally {
       await worker.terminate()
@@ -499,6 +502,75 @@ describe('sqliteStorage second credit', () => {
         expect(storage.tryAcquireRecoveryLease('old', -5000, true)).toEqual(claim)
         storage.close()
       }
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
+  it.each([
+    'claims ADD COLUMN credit_both', 'invoices ADD COLUMN claims_kept', 'settlements ADD COLUMN second_credit',
+  ])('leaves the database of an earlier version as it was if the upgrade fails at %s', step => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const first = sqliteStorage({ path })
+      first.storeInvoice('old', 'lnfixture', 100, 'macaroon', 'status')
+      first.claimForRedeem('old', 'cashuA', -5000)
+      first.close()
+      const old = new Database(path)
+      old.exec(`DROP TRIGGER claim_deleted; ALTER TABLE invoices DROP COLUMN claims_kept;
+        ALTER TABLE claims DROP COLUMN credit_both; ALTER TABLE settlements DROP COLUMN second_credit`)
+      const schema = () => old.prepare('SELECT name, sql FROM sqlite_master ORDER BY name').all()
+      const before = schema()
+
+      const exec = Database.prototype.exec
+      const spy = vi.spyOn(Database.prototype, 'exec').mockImplementation(function (this: Database.Database, sql: string) {
+        if (sql.includes(step)) throw new Error('database is locked')
+        return exec.call(this, sql)
+      })
+      try {
+        expect(() => sqliteStorage({ path })).toThrow('database is locked')
+      } finally { spy.mockRestore() }
+      expect(schema()).toEqual(before)
+      // The earlier version deletes the claim when it settles, and must still be able to
+      expect(old.prepare('DELETE FROM claims').run().changes).toBe(1)
+      old.close()
+
+      const storage = sqliteStorage({ path })
+      storage.storeInvoice('new', 'lnfixture', 100, 'macaroon', 'status')
+      expect(storage.claimForRedeem('new', 'cashuA', 30_000, true)).toBe(true)
+      expect(storage.settleWithCredit('new', 100, 'secret', 'sat', 'lightning')).toBe(true)
+      expect(storage.settleSecondCredit!('new', 'lightning', 100)).toBe(true)
+      storage.close()
+    } finally { rmSync(dir, { recursive: true }) }
+  })
+
+  it.each([
+    ['is retried here', { retry: true }],
+    ['is finished by the attempt that lost it', {}],
+    ['is renewed and finished by the attempt that lost it', { renew: true }],
+  ])('allows no second credit for a claim that an earlier version took over and that then %s', (_name, { retry, renew }: { retry?: boolean, renew?: boolean }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'booth-migrate-'))
+    const path = join(dir, 'ledger.db')
+    try {
+      const storage = sqliteStorage({ path })
+      const old = new Database(path)
+      // As 7.1.1 and 7.2.0 take over a claim, and then renew their lease
+      const lease = old.prepare('UPDATE claims SET lease_expires_at = ? WHERE payment_hash = ?')
+      const flags = () => storage.pendingClaims().map(claim => claim.creditBothPayments)
+      storage.storeInvoice('hash', 'lnfixture', 100, 'macaroon', 'status')
+      storage.claimForRedeem('hash', 'cashuA', -5000, true)
+      expect(flags()).toEqual([true])
+      for (const ms of [30_000, retry ? -1000 : 45_000]) {
+        lease.run(new Date(Date.now() + ms).toISOString(), 'hash')
+        expect(flags()).toEqual([undefined])
+      }
+      old.close()
+      if (retry) expect(storage.tryAcquireRecoveryLease('hash', 30_000, true)).toEqual({ paymentHash: 'hash', token: 'cashuA', claimedAt: expect.any(String) })
+      if (renew) expect(storage.extendRecoveryLease('hash', 60_000)).toBe(true)
+      expect(flags()).toEqual([undefined])
+      expect(storage.settleWithCredit('hash', 100, 'secret', 'sat', 'lightning')).toBe(true)
+      expect(storage.settleSecondCredit!('hash', 'lightning', 100)).toBe(false)
+      expect(storage.balance('hash')).toBe(100)
+      storage.close()
     } finally { rmSync(dir, { recursive: true }) }
   })
 
