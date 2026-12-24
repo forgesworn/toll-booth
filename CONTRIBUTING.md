@@ -59,6 +59,9 @@ npm run test:integration
 npm run test:integration:ln
 npm run test:integration:cashu
 
+# BTCPay Server on regtest, with an LND store and a Core Lightning store
+npm run test:integration:btcpay
+
 # Individual backend (provide your own credentials)
 LND_REST_URL=... LND_MACAROON=... npm test -- src/backends/lnd.integration.test.ts
 CLN_REST_URL=... CLN_RUNE=... npm test -- src/backends/cln.integration.test.ts

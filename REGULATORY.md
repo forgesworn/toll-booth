@@ -8,7 +8,7 @@
 
 toll-booth is authentication middleware, not a payment service. It verifies that a client has paid a Lightning invoice (or redeemed Cashu ecash) and grants API access credits accordingly. It never holds, controls, or transmits funds on behalf of any party.
 
-**Fund flow:** client wallet → operator's Lightning node. toll-booth never touches funds. The operator's Lightning backend (Phoenixd, LND, CLN, LNbits, or NWC) handles all invoice creation and settlement. toll-booth only observes payment status.
+**Fund flow:** client wallet → operator's Lightning node. toll-booth never touches funds. The operator's Lightning backend (Phoenixd, LND, CLN, LNbits, BTCPay Server, or NWC) handles all invoice creation and settlement. toll-booth only observes payment status.
 
 **Credit balances** are API quota metadata — not redeemable, not transferable, not refundable. They represent prepaid access to a specific API endpoint and cannot be converted back to currency, moved between accounts, or withdrawn. They are not stored monetary value.
 

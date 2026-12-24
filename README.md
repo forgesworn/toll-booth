@@ -440,8 +440,10 @@ Each backend implements the `LightningBackend` interface (`createInvoice` + `che
 | LND | Stable | Industry standard |
 | CLN | Stable | Core Lightning REST API |
 | LNbits | Stable | Any LNbits instance - self-hosted or hosted |
-| BTCPay Server | Beta | Store Lightning node via the Greenfield API, including the internal node. Receive-only (no refunds) |
+| BTCPay Server | Beta | A store's Lightning node via the Greenfield API. Receive-only (no refunds) |
 | NWC | Stable | Any Nostr Wallet Connect wallet (Alby Hub, Umbrel, Phoenix, etc.) — E2E encrypted via NIP-44 |
+
+Before using BTCPay Server, read [its section of the operator guide](docs/operations.md#btcpay-server). It covers the API key, which of the store's Lightning nodes work, and settings for private channels and test networks.
 
 ---
 

@@ -7,7 +7,7 @@ toll-booth is L402 middleware that creates Lightning invoices, issues macaroon t
 ## Sensitive Data
 
 - **Macaroon root key** - used to sign and verify access tokens. If compromised, an attacker can mint arbitrary credentials. Use `ROOT_KEY` env var in production (not auto-generated). A warning is logged when the root key is auto-generated.
-- **Lightning backend credentials** - `PHOENIXD_PASSWORD`, `LND_MACAROON`, `CLN_RUNE`, or `LNBITS_API_KEY` grant access to the Lightning node. Store securely; never commit to version control.
+- **Lightning backend credentials** - `PHOENIXD_PASSWORD`, `LND_MACAROON`, `CLN_RUNE`, `LNBITS_API_KEY`, or a BTCPay API key grant access to the Lightning node. Store securely; never commit to version control.
 - **SQLite database** - contains invoice records, credit balances, and settlement secrets. Protect the `DB_PATH` file with appropriate filesystem permissions.
 
 ## Security Hardening

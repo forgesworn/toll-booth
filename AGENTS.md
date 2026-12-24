@@ -18,6 +18,7 @@ Integration tests require Docker or live backend credentials:
 npm run test:integration          # full stack: bitcoind + 2 LND nodes + Cashu mint
 npm run test:integration:ln       # Lightning only
 npm run test:integration:cashu    # Cashu only
+npm run test:integration:btcpay   # BTCPay Server with LND and Core Lightning stores
 LND_REST_URL=... LND_MACAROON=... npm test -- src/backends/lnd.integration.test.ts
 CLN_REST_URL=... CLN_RUNE=... npm test -- src/backends/cln.integration.test.ts
 PHOENIXD_URL=... PHOENIXD_PASSWORD=... npm test -- src/backends/phoenixd.integration.test.ts

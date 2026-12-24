@@ -24,7 +24,7 @@ graph TB
     end
 
     subgraph "Payment Rails"
-        LN[Lightning / L402<br/>Phoenixd / LND / CLN / LNbits / NWC backend]
+        LN[Lightning / L402<br/>Phoenixd / LND / CLN / LNbits / BTCPay / NWC backend]
         CASHU[Cashu<br/>ecash tokens]
         X402["x402<br/>USDC stablecoins<br/><i>(coming soon)</i>"]
     end
@@ -137,6 +137,7 @@ graph LR
         LND_B[lndBackend]
         CLN_B[clnBackend]
         LNBITS[lnbitsBackend]
+        BTCPAY[btcpayBackend]
         NWC_B[nwcBackend]
     end
 
@@ -153,6 +154,7 @@ graph LR
     CI --> LND_B
     CI --> CLN_B
     CI --> LNBITS
+    CI --> BTCPAY
     CI --> NWC_B
 ```
 
