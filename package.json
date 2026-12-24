@@ -131,6 +131,7 @@
     "test:integration": "bash scripts/test-integration.sh",
     "test:integration:ln": "bash scripts/test-integration.sh --ln-only",
     "test:integration:cashu": "bash scripts/test-integration.sh --cashu-only",
+    "test:integration:btcpay": "bash scripts/test-btcpay.sh",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run check:publish-dependencies && npm run build && npm test",
     "prepare": "patch-package",

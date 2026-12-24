@@ -14,7 +14,7 @@ export function backendConformanceTests(
   describe(`${name} conformance`, () => {
     it('creates an invoice with valid bolt11 and 64-char hex payment hash', async () => {
       const invoice = await backend().createInvoice(1, 'conformance test')
-      expect(invoice.bolt11).toMatch(/^lnbc/)
+      expect(invoice.bolt11).toMatch(/^ln(bc|tb)/)
       expect(invoice.paymentHash).toMatch(/^[0-9a-f]{64}$/)
     })
 

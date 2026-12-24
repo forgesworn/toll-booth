@@ -65,3 +65,22 @@ jobs:
 
       - name: Run integration tests (Lightning + Cashu)
         run: npm run test:integration
+
+  integration-btcpay:
+    # Merging to main publishes, so this has to pass on the pull request
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run BTCPay Server tests (LND + Core Lightning)
+        run: npm run test:integration:btcpay
