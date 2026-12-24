@@ -166,7 +166,7 @@
     "hono": "^4.12.8",
     "lnurlcash-conformance": "0.16.2",
     "lnurlcash-conformance-0-13": "npm:lnurlcash-conformance@0.13.1",
-    "marked": "17.0.5",
+    "marked": "18.4.2",
     "moneyer-legacy": "npm:@forgesworn/moneyer@0.3.1",
     "nostr-tools": "^2.24.1",
     "patch-package": "^8.0.1",
