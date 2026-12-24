@@ -31,4 +31,4 @@ Expect `true true`. No upstream call is needed to test invoice settlement. Use t
 
 ## Choose a backend
 
-The seller can use Phoenixd, LND, Core Lightning, LNbits or a merchant-owned NWC connection. Only give the service the capabilities it needs. An NWC connection is a backend secret and should never come from a payer request. For a restart-safe configuration, keep the signing key and storage stable. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).
+The seller can use Phoenixd, LND, Core Lightning, LNbits, BTCPay Server (beta) or a merchant-owned NWC connection. A BTCPay store must be connected to LND or Core Lightning. Stores on LNDhub are not supported, and stores on Phoenixd can hide a paid invoice. Only give the service the capabilities it needs. An NWC connection is a backend secret and should never come from a payer request. For a restart-safe configuration, keep the signing key and storage stable. [Operator guide](https://github.com/forgesworn/toll-booth/blob/main/docs/operations.md).

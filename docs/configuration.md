@@ -128,6 +128,7 @@ import { phoenixdBackend } from '@forgesworn/toll-booth/backends/phoenixd'
 import { lndBackend } from '@forgesworn/toll-booth/backends/lnd'
 import { clnBackend } from '@forgesworn/toll-booth/backends/cln'
 import { lnbitsBackend } from '@forgesworn/toll-booth/backends/lnbits'
+import { btcpayBackend } from '@forgesworn/toll-booth/backends/btcpay'
 import { nwcBackend } from '@forgesworn/toll-booth/backends/nwc'
 
 // Storage

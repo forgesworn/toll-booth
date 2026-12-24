@@ -1,0 +1,151 @@
+# BTCPay Server regtest stack: one BTCPay with an LND and a Core Lightning
+# merchant node, plus a customer LND node that pays their invoices.
+# Trimmed from BTCPayServer.Tests/docker-compose.yml at BTCPay v2.5.1.
+# Usage: scripts/test-btcpay.sh (not docker compose up directly)
+name: toll-booth-btcpay
+
+services:
+  bitcoind:
+    image: btcpayserver/bitcoin:32.1
+    environment:
+      BITCOIN_NETWORK: regtest
+      BITCOIN_RPCUSERS: lnd
+      BITCOIN_WALLETDIR: "/data/wallets"
+      BITCOIN_EXTRA_ARGS: |-
+        rpcuser=test
+        rpcpassword=test
+        rpcport=43782
+        rpcbind=0.0.0.0:43782
+        rpcallowip=0.0.0.0/0
+        port=39388
+        whitelist=0.0.0.0/0
+        zmqpubrawblock=tcp://0.0.0.0:28332
+        zmqpubrawtx=tcp://0.0.0.0:28333
+        fallbackfee=0.0002
+        minrelaytxfee=0.00001000
+    volumes:
+      - "bitcoin_datadir:/data"
+
+  postgres:
+    image: postgres:18.1
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - "postgres_datadir:/var/lib/postgresql"
+
+  nbxplorer:
+    image: nicolasdorier/nbxplorer:2.6.27
+    restart: on-failure
+    environment:
+      NBXPLORER_NETWORK: regtest
+      NBXPLORER_CHAINS: "btc"
+      NBXPLORER_BTCRPCURL: http://bitcoind:43782/
+      NBXPLORER_BTCNODEENDPOINT: bitcoind:39388
+      NBXPLORER_BTCRPCUSER: test
+      NBXPLORER_BTCRPCPASSWORD: test
+      NBXPLORER_BIND: 0.0.0.0:32838
+      NBXPLORER_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Database=nbxplorer
+      NBXPLORER_NOAUTH: 1
+    depends_on: [bitcoind, postgres]
+
+  btcpay:
+    image: btcpayserver/btcpayserver:2.5.1
+    restart: on-failure
+    environment:
+      BTCPAY_NETWORK: regtest
+      BTCPAY_CHAINS: "btc"
+      BTCPAY_BIND: 0.0.0.0:14142
+      BTCPAY_ROOTPATH: "/"
+      BTCPAY_BTCEXPLORERURL: http://nbxplorer:32838/
+      BTCPAY_POSTGRES: User ID=postgres;Host=postgres;Port=5432;Database=btcpayserver
+    ports:
+      - "127.0.0.1:45142:14142"
+    depends_on: [nbxplorer, postgres]
+
+  merchant_lnd:
+    image: btcpayserver/lnd:v0.21.8-beta
+    restart: on-failure
+    environment:
+      LND_CHAIN: "btc"
+      LND_ENVIRONMENT: "regtest"
+      LND_EXPLORERURL: "http://nbxplorer:32838/"
+      LND_REST_LISTEN_HOST: http://merchant_lnd:8080
+      RPCUSER_FILE: /deps/.bitcoin/RPCUsers/lnd
+      LND_EXTRA_ARGS: |
+        restlisten=merchant_lnd:8080
+        rpclisten=127.0.0.1:10008
+        rpclisten=merchant_lnd:10009
+        bitcoin.node=bitcoind
+        bitcoind.rpchost=bitcoind:43782
+        bitcoind.rpcuser=lnd
+        bitcoind.zmqpubrawblock=tcp://bitcoind:28332
+        bitcoind.zmqpubrawtx=tcp://bitcoind:28333
+        externalip=merchant_lnd:9735
+        bitcoin.defaultchanconfs=1
+        no-macaroons=1
+        trickledelay=1000
+        no-rest-tls=1
+    ports:
+      - "127.0.0.1:45531:8080"
+    volumes:
+      - "merchant_lnd_datadir:/data"
+      - "bitcoin_datadir:/deps/.bitcoin"
+    depends_on: [bitcoind, nbxplorer]
+
+  customer_lnd:
+    image: btcpayserver/lnd:v0.21.8-beta
+    restart: on-failure
+    environment:
+      LND_CHAIN: "btc"
+      LND_ENVIRONMENT: "regtest"
+      LND_EXPLORERURL: "http://nbxplorer:32838/"
+      LND_REST_LISTEN_HOST: http://customer_lnd:8080
+      RPCUSER_FILE: /deps/.bitcoin/RPCUsers/lnd
+      LND_EXTRA_ARGS: |
+        restlisten=customer_lnd:8080
+        rpclisten=127.0.0.1:10008
+        rpclisten=customer_lnd:10009
+        bitcoin.node=bitcoind
+        bitcoind.rpchost=bitcoind:43782
+        bitcoind.rpcuser=lnd
+        bitcoind.zmqpubrawblock=tcp://bitcoind:28332
+        bitcoind.zmqpubrawtx=tcp://bitcoind:28333
+        externalip=customer_lnd:9735
+        bitcoin.defaultchanconfs=1
+        no-macaroons=1
+        trickledelay=1000
+        no-rest-tls=1
+    ports:
+      - "127.0.0.1:45532:8080"
+    volumes:
+      - "customer_lnd_datadir:/data"
+      - "bitcoin_datadir:/deps/.bitcoin"
+    depends_on: [bitcoind, nbxplorer]
+
+  merchant_lightningd:
+    image: btcpayserver/lightning:v26.12.1
+    stop_signal: SIGKILL
+    restart: on-failure
+    environment:
+      EXPOSE_TCP: "true"
+      LIGHTNINGD_CHAIN: "btc"
+      LIGHTNINGD_NETWORK: "regtest"
+      LIGHTNINGD_OPT: |
+        developer
+        bitcoin-datadir=/etc/bitcoin
+        bitcoin-rpcconnect=bitcoind
+        announce-addr=merchant_lightningd:9735
+        funding-confirms=1
+        dev-fast-gossip
+        dev-bitcoind-poll=1
+    volumes:
+      - "bitcoin_datadir:/etc/bitcoin"
+      - "merchant_lightningd_datadir:/root/.lightning"
+    depends_on: [bitcoind]
+
+volumes:
+  bitcoin_datadir:
+  postgres_datadir:
+  merchant_lnd_datadir:
+  customer_lnd_datadir:
+  merchant_lightningd_datadir:

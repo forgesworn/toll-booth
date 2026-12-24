@@ -11,7 +11,7 @@ toll-booth is the foundation of a stack for machine-to-machine commerce. [satgat
 We believe:
 
 - **Access should follow payment, not identity.** No accounts. No OAuth. No PII exchanged. Pay and proceed.
-- **Payment pluralism beats vendor lock-in.** Five Lightning backends including NWC, plus Cashu-only mode — use what you already run.
+- **Payment pluralism beats vendor lock-in.** Six Lightning backends including NWC, plus Cashu-only mode — use what you already run.
 - **The protocol is the product.** L402 is an open standard. toll-booth is an implementation. If something better comes along, the protocol survives.
 - **Machines deserve economic agency.** AI agents, autonomous services, and IoT devices should be able to discover, pay for, and consume APIs without human intervention.
 - **Privacy by design.** Operators run their own infrastructure, receive their own payments and control their records. Rate limits use keyed daily IP hashes. Keep payment details out of default diagnostics and send no telemetry to the publisher.

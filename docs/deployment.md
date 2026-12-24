@@ -290,6 +290,7 @@ flowchart TD
     C -->|Already running LND| E[LND backend]
     C -->|Already running CLN| F[CLN backend]
     C -->|Want hosted/shared| G[LNbits backend]
+    C -->|Already running BTCPay Server| I[BTCPay backend]
     C -->|Any NWC wallet| H[NWC backend]
 ```
 
@@ -299,6 +300,7 @@ flowchart TD
 | **LND** | Existing LND infrastructure; industry standard |
 | **CLN** | Existing Core Lightning infrastructure |
 | **LNbits** | Shared or hosted Lightning; multi-tenant setups |
+| **BTCPay Server** (beta) | Existing BTCPay store with a Lightning node; receive-only |
 | **NWC** | Any Nostr Wallet Connect wallet; no direct node access needed |
 | **Cashu-only** | Serverless; no Lightning infrastructure at all |
 

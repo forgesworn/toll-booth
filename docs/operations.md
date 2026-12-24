@@ -2,7 +2,7 @@
 
 ## Before accepting payments
 
-Phoenixd, LND, Core Lightning and LNbits check their settings when you construct the backend, before contacting a node. Supply an absolute HTTP or HTTPS base URL. Reverse proxy paths are supported. Leave credentials, query strings and fragments out of the URL. Set the Phoenixd `password`, Core Lightning `rune` or LNbits `apiKey` separately. For LND, pass `macaroon` as hex-encoded bytes or point `macaroonPath` at a non-empty binary macaroon file.
+Phoenixd, LND, Core Lightning, LNbits and BTCPay Server check their settings when you construct the backend, before contacting a node. Supply an absolute HTTP or HTTPS base URL. Reverse proxy paths are supported. Leave credentials, query strings and fragments out of the URL. Set the Phoenixd `password`, Core Lightning `rune`, LNbits `apiKey` or BTCPay Server `apiKey` and `storeId` separately. For LND, pass `macaroon` as hex-encoded bytes or point `macaroonPath` at a non-empty binary macaroon file.
 
 Use the node's final URL. These backends do not follow redirects, because that could send the credential to another host. If a proxy redirects HTTP to HTTPS, configure the `https://` address.
 
@@ -27,6 +27,17 @@ export default {
 Supply your own `saveNote` function that stores replacement notes securely. The operator must retain the replacement even if the request fails after rotation. Do not log bearer notes.
 
 The command checks configuration, prices, storage access and configured LNURLcash mint names. For Lightning it performs a read-only health check or a lookup of a random invoice. It never creates an invoice or spends funds. A passing probe does not establish channel liquidity, mint availability or suitability for live payments. A failing check exits with status 1.
+
+### BTCPay Server
+
+- **API key:** create a key limited to one store, with only `btcpay.store.cancreatelightninginvoice` and `btcpay.store.canviewlightninginvoice`. If the store uses BTCPay's internal node, that key can read every invoice on the node, including those of other stores.
+- **LND and Core Lightning:** these are the store connections toll-booth tests with BTCPay.
+- **LNDhub:** not supported. BTCPay does not return the preimage of a paid invoice for these stores, so a payer who has paid gets no token.
+- **Phoenixd:** connect toll-booth to Phoenixd directly instead. If Phoenixd rejects a lookup, for example after its password changes, BTCPay reports the invoice as not found and a payer who has paid cannot get their token. `toll-booth doctor` cannot detect this.
+- **Expired invoices on LND:** BTCPay reports an expired unpaid invoice as not found. A payment page left open past expiry then says the payment cannot be checked, and the console shows `Lightning invoice lookup failed`.
+- **Private channels:** if the node has no public channels, set `privateRouteHints: true` or payers cannot reach it.
+- **Networks:** the backend accepts only mainnet invoices unless you set `network` to `'testnet'`, `'signet'` or `'regtest'`. The IETF Payment rail does not support testnet.
+- **Refunds:** the backend is receive-only, so it cannot refund IETF Payment sessions.
 
 ## Diagnostics and reconciliation
 

@@ -31,7 +31,7 @@ labels: bug
 - **OS**: <!-- e.g. macOS 14.3, Ubuntu 22.04 -->
 - **toll-booth version**: <!-- e.g. 4.1.2 -->
 - **Framework**: <!-- e.g. Express 5, Hono, Web Standard -->
-- **Lightning backend**: <!-- e.g. Phoenixd, LND, CLN, LNbits, NWC -->
+- **Lightning backend**: <!-- e.g. Phoenixd, LND, CLN, LNbits, BTCPay Server, NWC -->
 
 ## Additional Context
 

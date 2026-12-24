@@ -18,6 +18,7 @@ Integration tests require Docker or live backend credentials:
 npm run test:integration          # full stack: bitcoind + 2 LND nodes + Cashu mint
 npm run test:integration:ln       # Lightning only
 npm run test:integration:cashu    # Cashu only
+npm run test:integration:btcpay   # BTCPay Server with LND and Core Lightning stores
 LND_REST_URL=... LND_MACAROON=... npm test -- src/backends/lnd.integration.test.ts
 CLN_REST_URL=... CLN_RUNE=... npm test -- src/backends/cln.integration.test.ts
 PHOENIXD_URL=... PHOENIXD_PASSWORD=... npm test -- src/backends/phoenixd.integration.test.ts
@@ -71,6 +72,7 @@ src/
     lnd.ts                     # LND Lightning backend (REST API)
     cln.ts                     # Core Lightning backend (clnrest API)
     lnbits.ts                  # LNbits Lightning backend (REST API)
+    btcpay.ts                  # BTCPay Server Lightning backend (Greenfield API)
     nwc.ts                     # Merchant Nostr Wallet Connect (NIP-47) backend
     conformance.ts             # Shared backend conformance test factory
   e2e/                       # End-to-end integration tests
@@ -101,7 +103,7 @@ That is the L402 flow. The xcashu, LNURLcash, x402 and IETF Payment rails answer
 
 **Storage** is abstracted via `StorageBackend` interface. SQLite (WAL mode, better-sqlite3) is the default; `memoryStorage()` available for tests. Storage includes `credits`, `invoices`, `cashu_claims` (redemption leases) and `payment_challenges` (expiring challenge IDs and payment hashes).
 
-**Backends:** Phoenixd, LND, CLN, LNbits, and NWC. All implement the `LightningBackend` interface. Cashu-only mode works without any Lightning backend.
+**Backends:** Phoenixd, LND, CLN, LNbits, BTCPay Server, and NWC. All implement the `LightningBackend` interface. Cashu-only mode works without any Lightning backend.
 
 **Payment connectors:** NWC is an operator-owned Lightning backend. Cashu redemption is an optional client payment method via `redeemCashu` and includes lease-based crash recovery. Never accept a payer NWC URI over HTTP.
 

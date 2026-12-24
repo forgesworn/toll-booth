@@ -59,6 +59,9 @@ npm run test:integration
 npm run test:integration:ln
 npm run test:integration:cashu
 
+# BTCPay Server on regtest, with an LND store and a Core Lightning store
+npm run test:integration:btcpay
+
 # Individual backend (provide your own credentials)
 LND_REST_URL=... LND_MACAROON=... npm test -- src/backends/lnd.integration.test.ts
 CLN_REST_URL=... CLN_RUNE=... npm test -- src/backends/cln.integration.test.ts
@@ -84,7 +87,7 @@ The integration test script (`scripts/test-integration.sh`) handles Docker orche
 
 ## Adding a Lightning backend
 
-toll-booth ships with Phoenixd, LND, CLN, LNbits, and NWC backends. To add another:
+toll-booth ships with Phoenixd, LND, CLN, LNbits, BTCPay Server, and NWC backends. To add another:
 
 1. Create `src/backends/yourbackend.ts` implementing the `LightningBackend` interface (two methods: `createInvoice` and `checkInvoice`). `checkInvoice` returns `paid: false` for an unpaid invoice, adds `notFound: true` if the node does not know it, and throws if the node could not answer
 2. Create `src/backends/yourbackend.test.ts` with unit tests mocking the HTTP layer

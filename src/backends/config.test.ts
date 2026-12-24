@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { btcpayBackend } from './btcpay.js'
 import { clnBackend } from './cln.js'
 import { lnbitsBackend } from './lnbits.js'
 import { lndBackend } from './lnd.js'
@@ -13,6 +14,8 @@ const factories = [
   { name: 'clnBackend', field: 'rune', make: (url: string, rune: string) => clnBackend({ url, rune }) },
   { name: 'lnbitsBackend', field: 'apiKey', make: (url: string, apiKey: string) => lnbitsBackend({ url, apiKey }) },
   { name: 'lndBackend', field: 'macaroon', make: (url: string, macaroon: string) => lndBackend({ url, macaroon }) },
+  { name: 'btcpayBackend', field: 'apiKey', make: (url: string, apiKey: string) => btcpayBackend({ url, storeId: 'store', apiKey }) },
+  { name: 'btcpayBackend', field: 'storeId', make: (url: string, storeId: string) => btcpayBackend({ url, storeId, apiKey: 'key' }) },
 ]
 
 beforeEach(() => { vi.stubGlobal('fetch', vi.fn()) })
@@ -38,7 +41,7 @@ describe.each(factories)('$name configuration', ({ name, field, make }) => {
     make('https://node.example', 'aabb')
     const backend = make(base, 'aabb')
     expect(fetch).not.toHaveBeenCalled()
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ invoices: [] }))
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ invoices: [], status: 'Unpaid', paymentHash: '0'.repeat(64) }))
     await backend.checkInvoice('0'.repeat(64))
     expect(vi.mocked(fetch).mock.calls[0][0]).toMatch(/^http:\/\/\[::1\]:8000\/node\/[^/]/)
   })
