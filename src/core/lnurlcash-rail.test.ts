@@ -181,16 +181,16 @@ describe('lnurlcash-rail', () => {
       expect(storage.balance(result.paymentId, 'sat')).toBe(21)
     })
 
-    it('reports a payment only if the engine can credit it', async () => {
+    it.each(['/api', '/free'])('reports a payment only if it is credited: %s', async path => {
       for (const railHasStorage of [true, false]) {
         const storage = memoryStorage()
         const onPayment = vi.fn()
         const engine = createTollBooth({
-          storage, onPayment, pricing: { '/api': 10 }, upstream: 'http://localhost', rootKey: 'a'.repeat(64),
+          storage, onPayment, pricing: { '/api': 10, '/free': 0 }, upstream: 'http://localhost', rootKey: 'a'.repeat(64),
           rails: [createLnurlcashRail(config, railHasStorage ? storage : undefined)],
         })
-        const result = await engine.handle(makeReq({ 'x-lnurlcash': fundedNote(mint, 21_000) }))
-        expect(result.action).toBe(railHasStorage ? 'proxy' : 'challenge')
+        const result = await engine.handle({ ...makeReq({ 'x-lnurlcash': fundedNote(mint, 21_000) }), path })
+        expect(result.action).toBe(railHasStorage || path === '/free' ? 'proxy' : 'challenge')
         expect(onPayment.mock.calls).toEqual(railHasStorage ? [[expect.objectContaining({ amount: 21, rail: 'lnurlcash' })]] : [])
       }
     })

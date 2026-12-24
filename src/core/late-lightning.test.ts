@@ -368,6 +368,15 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
     expect(credited(t.paymentHash, 3)).toBe(2 * CREDIT - 100)
   })
 
+  it('reports no second payment if the token turns out to be worth nothing', async () => {
+    const t = issue(BOTH)
+    const onSettled = vi.fn()
+    t.redeem.mockImplementation(async () => { await t.use(t.preimage); return 0 })
+    expect(await t.send({ onSettled })).toMatchObject({ success: true, credited: 0, tokenSuffix: storage.getSettlementSecret(t.paymentHash) })
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(credited(t.paymentHash, 1)).toBe(CREDIT)
+  })
+
   it.each([
     ['without a Lightning payment', [], CREDIT],
     ['with one before either finishes', ['pay', 'first', 'second'], 2 * CREDIT],
@@ -525,6 +534,20 @@ describe.each(['memory', 'sqlite'] as const)('an invoice paid with Cashu and Lig
       // Nothing is known about the claims of an invoice that is not there
       storage.claimForRedeem(hex(), 'cashuA', -5000, true)
       expect(storage.pendingClaims().filter(claim => claim.creditBothPayments)).toEqual([])
+    })
+
+    it('keeps the second credit when the lease of a long redemption is renewed', () => {
+      for (const recovered of [false, true]) {
+        const hash = hex()
+        storage.storeInvoice(hash, 'lnfixture', CREDIT, 'macaroon', hex())
+        storage.claimForRedeem(hash, 'cashuA', recovered ? -5000 : 30_000, true)
+        if (recovered) expect(storage.tryAcquireRecoveryLease(hash, 30_000, true)).toMatchObject({ creditBothPayments: true })
+        for (const ms of [45_000, 60_000]) expect(storage.extendRecoveryLease(hash, ms)).toBe(true)
+        expect(storage.pendingClaims()).toEqual([expect.objectContaining({ paymentHash: hash, creditBothPayments: true })])
+        expect(storage.settleWithCredit(hash, 10, 'secret', 'sat', 'lightning')).toBe(true)
+        expect(storage.settleSecondCredit!(hash, 'lightning', 7)).toBe(true)
+        expect(storage.balance(hash)).toBe(17)
+      }
     })
 
     it('allows no second credit unless the stored claim does', () => {

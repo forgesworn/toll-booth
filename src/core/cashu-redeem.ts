@@ -67,7 +67,7 @@ export function creditRedemption(
     ? storage.settleWithCredit(paymentHash, credited, secret, 'sat', 'lightning')
     : storage.settleWithCredit(paymentHash, credited, secret)
   let added = settled
-  if (!settled && both) {
+  if (!settled && both && credited > 0) {
     // Either the payer used a Lightning preimage during the redemption, or another worker has
     // finished this same claim. Storage knows which, and allows a second credit only for the first.
     try {

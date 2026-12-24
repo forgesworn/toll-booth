@@ -145,8 +145,8 @@ export function createXCashuRail(config: XCashuConfig, storage?: StorageBackend)
         mode: 'credit',
         currency: unit,
         creditBalance: creditedAmount,
-        // Without storage nothing is credited yet, so leave the report to the engine
-        ...(storage && { settlement: credited ? { id: paymentId, amount: creditedAmount } : null }),
+        // Without storage nothing is credited, so there is no payment to report
+        settlement: storage && credited ? { id: paymentId, amount: creditedAmount } : null,
       }
     },
   }

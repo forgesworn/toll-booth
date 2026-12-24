@@ -511,10 +511,10 @@ describe('onPayment for a payment whose first request is refused', () => {
 
   // Only the engine marks a per-request payment as used, so a refused one can still be spent
   it.each([
-    ['is too small', { amountPaid: 5 }, false, 'challenge', 0],
-    ['was used before', { amountPaid: 10 }, true, 'challenge', 0],
-    ['is accepted', { amountPaid: 10 }, false, 'proxy', 1],
-  ])('reports a per-request payment only when it is accepted: %s', async (_name, paid, used, action, events) => {
+    ['is too small', { amountPaid: 5 }, false, 'challenge', []],
+    ['was used before', { amountPaid: 10 }, true, 'challenge', []],
+    ['is accepted', { amountPaid: 10 }, false, 'proxy', [5]],
+  ])('reports a per-request payment only when it is accepted: %s', async (_name, paid, used, action, amounts) => {
     const onPayment = vi.fn()
     const storage = memoryStorage()
     if (used) storage.settle('tx')
@@ -524,7 +524,7 @@ describe('onPayment for a payment whose first request is refused', () => {
       verify: () => ({ authenticated: true, paymentId: 'tx', mode: 'per-request', currency: 'sat', settlement: { id: 'tx', amount: 5 }, ...paid }),
     }] }))
     expect((await engine.handle(makeRequest())).action).toBe(action)
-    expect(onPayment).toHaveBeenCalledTimes(events)
+    expect(onPayment.mock.calls.map(([event]) => event.amount)).toEqual(amounts)
   })
 
   // The IETF Payment charge rail, and custom rails from before `settlement` was added
