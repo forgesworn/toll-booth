@@ -1,3 +1,11 @@
+## 7.2.0 (2026-12-24)
+
+### Features
+
+- report failed payment checks instead of showing paid invoices as unpaid (#166)
+
+
+
 ## 7.1.1 (2026-12-20)
 
 ### Bug Fixes
