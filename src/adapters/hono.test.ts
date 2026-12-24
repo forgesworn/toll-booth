@@ -327,6 +327,23 @@ describe('Hono payment routes', () => {
     expect(statusBody.paid).toBe(false)
   })
 
+  it('GET /invoice-status/:hash reports a failed Lightning lookup and an unconfirmed Cashu token', async () => {
+    const { engine, storage } = createTestEngine()
+    const paymentHash = 'b'.repeat(64)
+    storage.storeInvoice(paymentHash, 'lnbc100n1mock...', 1000, 'mac_token', 'status-token')
+    const app = createHonoTollBooth({ engine }).createPaymentApp({
+      storage, rootKey: 'a'.repeat(64), tiers: [], defaultAmount: 1000,
+      backend: { createInvoice: vi.fn(), checkInvoice: vi.fn().mockRejectedValue(new Error('timeout')) },
+    })
+    const res = await app.request(`/invoice-status/${paymentHash}?token=status-token`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ paid: false, check_failed: true })
+
+    storage.claimForRedeem(paymentHash, 'cashu-token')
+    const pending = await app.request(`/invoice-status/${paymentHash}?token=status-token`)
+    expect(await pending.json()).toEqual({ paid: false, check_failed: true, cashu_pending: true })
+  })
+
   it('GET /invoice-status/:hash returns HTML when Accept: text/html', async () => {
     const { storage, rootKey } = createTestEngine()
     const app = createPaymentTestApp(storage, rootKey)

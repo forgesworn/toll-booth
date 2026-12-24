@@ -39,6 +39,7 @@ export function phoenixdBackend(config: PhoenixdConfig): LightningBackend {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body,
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
@@ -55,11 +56,12 @@ export function phoenixdBackend(config: PhoenixdConfig): LightningBackend {
       if (!PAYMENT_HASH_RE.test(paymentHash)) throw new Error('Invalid payment hash')
       const res = await fetch(`${baseUrl}/payments/incoming/${paymentHash}`, {
         headers: { 'Authorization': authHeader },
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
       // 404 = invoice not found (normal for unknown hashes)
-      if (res.status === 404) return { paid: false }
+      if (res.status === 404) return { paid: false, notFound: true }
 
       // Auth failures and server errors must propagate so health checks detect them
       if (!res.ok) {
@@ -85,6 +87,7 @@ export function phoenixdBackend(config: PhoenixdConfig): LightningBackend {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body,
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 

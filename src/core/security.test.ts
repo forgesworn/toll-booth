@@ -1,6 +1,7 @@
 // src/core/security.test.ts
 import { describe, it, expect, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { Hono } from 'hono'
 import { createTollBooth } from './toll-booth.js'
 import { createHonoTollBooth } from '../adapters/hono.js'
@@ -396,7 +397,8 @@ describe('Express adapter body size guard', () => {
     app.use(express.json({ limit: '1mb' })) // deliberately large limit to test our guard
     app.post('/create-invoice', handler)
 
-    const server = app.listen(0)
+    const server = app.listen(0, '127.0.0.1')
+    await once(server, 'listening')
     const addr = server.address() as { port: number }
     try {
       // Send a body that exceeds 64KB
@@ -655,7 +657,8 @@ describe('Express create-invoice handler getClientIp passthrough', () => {
     app.use(express.json())
     app.post('/create-invoice', handler)
 
-    const server = app.listen(0)
+    const server = app.listen(0, '127.0.0.1')
+    await once(server, 'listening')
     const addr = server.address() as { port: number }
     try {
       const res = await fetch(`http://127.0.0.1:${addr.port}/create-invoice`, {
@@ -790,8 +793,24 @@ describe('Cashu redeem rejects overpayment', () => {
     expect(result.success).toBe(false)
     if (!result.success && 'error' in result) {
       expect(result.error).toContain('exceeds')
-      expect(result.status).toBe(400)
+      // The token is spent, so this must not look like a refusal
+      expect(result.status).toBe(500)
     }
+  })
+
+  it('rejects an overpayment found when it recovers an expired claim', async () => {
+    const storage = memoryStorage()
+    const paymentHash = randomBytes(32).toString('hex')
+    const statusToken = randomBytes(32).toString('hex')
+    storage.storeInvoice(paymentHash, '', 1000, 'mac', statusToken, '1.2.3.4')
+    storage.claimForRedeem(paymentHash, 'cashuAbc123', -1)
+
+    const result = await handleCashuRedeem(
+      { redeem: async () => 2000, storage },
+      { token: 'cashuAbc123', paymentHash, statusToken },
+    )
+    expect(result).toEqual({ success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 })
+    expect(storage.isSettled(paymentHash)).toBe(false)
   })
 
   it('allows underpayment with warning (credits actual amount)', async () => {

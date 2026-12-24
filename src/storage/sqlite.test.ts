@@ -1,8 +1,9 @@
 // src/storage/sqlite.test.ts
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import Database from 'better-sqlite3'
 import { sqliteStorage } from './sqlite.js'
 import type { StorageBackend } from './interface.js'
 
@@ -125,24 +126,34 @@ describe('sqliteStorage', () => {
 
   it('claimForRedeem returns true on first call, false on duplicate', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(true)
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(false)
   })
 
+  it('claimForRedeem rejects if the invoice is gone', () => {
+    storage = sqliteStorage()
+    expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(false)
+    expect(storage.pendingClaims()).toEqual([])
+  })
+
   it('claimForRedeem rejects if already settled', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     storage.settle('hash1')
     expect(storage.claimForRedeem('hash1', 'cashuA...')).toBe(false)
   })
 
   it('tryAcquireRecoveryLease does not acquire while lease is active', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'tokenA', 30_000)).toBe(true)
     expect(storage.tryAcquireRecoveryLease('hash1', 30_000)).toBeUndefined()
   })
 
   it('tryAcquireRecoveryLease acquires when lease is expired', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'tokenA', -1)).toBe(true)
 
     const claim = storage.tryAcquireRecoveryLease('hash1', 30_000)
@@ -153,19 +164,23 @@ describe('sqliteStorage', () => {
 
   it('extendRecoveryLease extends while lease is active', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'tokenA', 30_000)).toBe(true)
     expect(storage.extendRecoveryLease('hash1', 30_000)).toBe(true)
   })
 
   it('extendRecoveryLease returns false when lease is expired', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     expect(storage.claimForRedeem('hash1', 'tokenA', -1)).toBe(true)
     expect(storage.extendRecoveryLease('hash1', 30_000)).toBe(false)
   })
 
   it('pendingClaims returns unsettled claims', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     storage.claimForRedeem('hash1', 'tokenA')
+    storage.storeInvoice('hash2', 'lnbc1', 100, 'mac', 'token')
     storage.claimForRedeem('hash2', 'tokenB')
 
     // Settle hash1
@@ -175,10 +190,15 @@ describe('sqliteStorage', () => {
     expect(pending).toHaveLength(1)
     expect(pending[0].paymentHash).toBe('hash2')
     expect(pending[0].token).toBe('tokenB')
+    expect(['hash1', 'hash2', 'hash3'].map(hash => storage.hasPendingClaim!(hash))).toEqual([false, true, false])
+    // A claim that outlives its settlement is not pending
+    storage.settle('hash2')
+    expect(storage.hasPendingClaim!('hash2')).toBe(false)
   })
 
   it('settleWithCredit clears the claim row', () => {
     storage = sqliteStorage()
+    storage.storeInvoice('hash1', 'lnbc1', 100, 'mac', 'token')
     storage.claimForRedeem('hash1', 'tokenA')
     expect(storage.pendingClaims()).toHaveLength(1)
 
@@ -312,6 +332,109 @@ describe('sqliteStorage', () => {
       expect(store.balance('hash-a', 'usd')).toBe(0)
       store.close()
     })
+  })
+
+  it('prunes an old claim only once its lease has run out', () => {
+    storage = sqliteStorage()
+    storage.storeInvoice('active', 'lnbc1', 100, 'mac', 'token')
+    storage.claimForRedeem('active', 'token', 30_000)
+    storage.storeInvoice('stale', 'lnbc1', 100, 'mac', 'token')
+    storage.claimForRedeem('stale', 'token', -1000)
+    storage.pruneStaleRecords(0)
+    expect(storage.pendingClaims().map(claim => claim.paymentHash)).toEqual(['active'])
+  })
+
+  it('keeps an old claim and its invoice for the maximum age after its last lease', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'toll-booth-claims-'))
+    const day = 86_400_000
+    try {
+      const path = join(dir, 'booth.db')
+      storage = sqliteStorage({ path })
+      // The recovery of one has stalled just past its lease. Nothing has tried the other for two days.
+      for (const [hash, lease] of [['recovering', -1000], ['abandoned', -2 * day]] as const) {
+        storage.storeInvoice(hash, 'lnbc1', 100, 'mac', 'token')
+        storage.claimForRedeem(hash, 'cashuA...', lease)
+      }
+      const db = new Database(path)
+      db.exec(`
+        UPDATE claims SET claimed_at = datetime('now', '-2 days');
+        UPDATE invoices SET created_at = datetime('now', '-2 days');
+      `)
+      db.close()
+      storage.pruneStaleRecords(day)
+      storage.pruneExpiredInvoices(day)
+      expect(storage.pendingClaims().map(claim => claim.paymentHash)).toEqual(['recovering'])
+      expect(storage.getInvoice('abandoned')).toBeUndefined()
+
+      // The payer can still collect the token when the recovery succeeds
+      expect(storage.settleWithCredit('recovering', 100, 'secret')).toBe(true)
+      expect(storage.getInvoiceForStatus('recovering', 'token')).toBeDefined()
+    } finally {
+      storage?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([3_600_000, 1_900])('keeps a claim and its invoice for every millisecond of a %i ms maximum age', maxAge => {
+    const dir = mkdtempSync(join(tmpdir(), 'toll-booth-claims-'))
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-01T12:37:29.999Z') })
+    try {
+      const path = join(dir, 'booth.db')
+      storage = sqliteStorage({ path })
+      storage.storeInvoice('recovering', 'lnbc1', 100, 'mac', 'token')
+      storage.claimForRedeem('recovering', 'cashuA...', 30_000)
+      const db = new Database(path)
+      db.exec("UPDATE invoices SET created_at = '2020-01-01 00:00:00'")
+      db.close()
+      const keptAt = (time: string) => {
+        vi.setSystemTime(Date.parse(time) + maxAge)
+        storage.pruneStaleRecords(maxAge)
+        storage.pruneExpiredInvoices(maxAge)
+        return [storage.pendingClaims().length, storage.getInvoice('recovering') ? 1 : 0]
+      }
+      // The lease ends at 12:37:59.999
+      for (const time of ['12:37:59.000', '12:37:59.205', '12:37:59.999']) {
+        expect(keptAt(`2026-01-01T${time}Z`), time).toEqual([1, 1])
+      }
+      expect(keptAt('2026-01-01T12:38:00.000Z')).toEqual([0, 0])
+    } finally {
+      vi.useRealTimers()
+      storage?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([Number.MAX_SAFE_INTEGER, Infinity])('keeps unresolved claims and invoices when the maximum age is %d', maxAge => {
+    storage = sqliteStorage({ path: ':memory:' })
+    for (const hash of ['unresolved', 'settled']) {
+      storage.storeInvoice(hash, 'lnbc1', 100, 'mac', 'token')
+      storage.claimForRedeem(hash, 'cashuA...', -1000)
+    }
+    storage.settleWithCredit('settled', 100)
+    storage.pruneStaleRecords(maxAge)
+    storage.pruneExpiredInvoices(maxAge)
+    expect(storage.pendingClaims().map(claim => claim.paymentHash)).toEqual(['unresolved'])
+    expect(storage.getInvoice('unresolved')).toBeDefined()
+  })
+
+  it('prunes an old claim made before claims had a lease', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'toll-booth-claims-'))
+    try {
+      const path = join(dir, 'old.db')
+      const old = new Database(path)
+      old.exec(`
+        CREATE TABLE claims (payment_hash TEXT PRIMARY KEY, token TEXT NOT NULL, claimed_at TEXT NOT NULL DEFAULT (datetime('now')));
+        INSERT INTO claims VALUES ('old', 'token', '2020-01-01 00:00:00');
+      `)
+      old.close()
+      storage = sqliteStorage({ path })
+      expect(storage.pendingClaims()).toHaveLength(1)
+      storage.pruneStaleRecords(0)
+      expect(storage.pendingClaims()).toEqual([])
+    } finally {
+      storage?.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('prunes invoices older than maxAgeMs', () => {

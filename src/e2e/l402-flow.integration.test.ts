@@ -23,13 +23,13 @@ describe.skipIf(!hasCredentials)('L402 end-to-end flow', () => {
   let booth: Booth
   let request: (input: string | URL, init?: RequestInit) => Promise<Response>
 
-  const setup = () => {
-    upstreamPort = 19000 + Math.floor(Math.random() * 1000)
+  const setup = async () => {
     upstreamServer = http.createServer((_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: true, path: _req.url }))
     })
-    upstreamServer.listen(upstreamPort)
+    await new Promise<void>((resolve) => upstreamServer.listen(0, '127.0.0.1', resolve))
+    upstreamPort = (upstreamServer.address() as { port: number }).port
 
     const backend = lndBackend({ url: aliceUrl!, macaroon: aliceMacaroon! })
 
@@ -64,7 +64,7 @@ describe.skipIf(!hasCredentials)('L402 end-to-end flow', () => {
   })
 
   it('complete L402 flow: 402 → pay → authorise → proxy', async () => {
-    setup()
+    await setup()
 
     // 1. Request priced endpoint — get 402
     const challengeRes = await request('/api/route')

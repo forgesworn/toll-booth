@@ -94,6 +94,17 @@ describe('lndBackend', () => {
     expect(status.preimage).toBeUndefined()
   })
 
+  it('reports an unknown invoice, and throws for any other error', async () => {
+    const backend = lndBackend({ url: 'https://localhost:8080', macaroon: 'aabbcc' })
+    mockFetch.mockResolvedValueOnce(new Response('{"code":5}', { status: 404 }))
+    await expect(backend.checkInvoice(VALID_HASH)).resolves.toEqual({ paid: false, notFound: true })
+
+    for (const status of [401, 500, 503]) {
+      mockFetch.mockResolvedValueOnce(new Response('down', { status }))
+      await expect(backend.checkInvoice(VALID_HASH)).rejects.toThrow(`LND checkInvoice failed (${status}): down`)
+    }
+  })
+
   it('rejects invalid payment hash', async () => {
     const backend = lndBackend({ url: 'https://localhost:8080', macaroon: 'aabbcc' })
     await expect(backend.checkInvoice('not-a-hash')).rejects.toThrow(/Invalid payment hash/)

@@ -23,6 +23,11 @@ export interface InvoiceStatus {
   paid: boolean
   /** The payment preimage, present only if the invoice has been paid. */
   preimage?: string
+  /**
+   * The backend has no record of this invoice. For one the booth issued, that
+   * means the lookup reached the wrong place, not that the payer has not paid.
+   */
+  notFound?: boolean
 }
 
 /**
@@ -32,7 +37,7 @@ export interface InvoiceStatus {
  * (e.g. phoenixd, LND, CLN).
  */
 export interface LightningBackend {
-  /** Optional read-only probe for wallets which hide lookup failures. */
+  /** Optional read-only probe. Without it, health checks look up a random invoice. */
   healthCheck?(): Promise<boolean>
 
   /**
@@ -44,7 +49,10 @@ export interface LightningBackend {
   createInvoice(amountSats: number, memo?: string): Promise<Invoice>
 
   /**
-   * Check the payment status of an existing invoice.
+   * Check the payment status of an existing invoice. Return `paid: false` for an
+   * unpaid invoice, adding `notFound: true` if the node does not know it. Throw if
+   * the node could not answer. The payer is warned in both of those cases, instead
+   * of being told they have not paid.
    * @param paymentHash - The payment hash of the invoice to check.
    * @returns The current invoice status.
    */

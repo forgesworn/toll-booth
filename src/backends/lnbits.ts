@@ -1,4 +1,4 @@
-import { backendUrl, requireCredential } from './config.js'
+import { backendUrl, headerCredential } from './config.js'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
 
@@ -25,14 +25,25 @@ export interface LNbitsConfig {
  */
 export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
   const baseUrl = backendUrl('lnbitsBackend', config.url)
-  requireCredential('lnbitsBackend', 'apiKey', config.apiKey)
+  const apiKey = headerCredential('lnbitsBackend', 'apiKey', config.apiKey)
   const timeoutMs = config.timeout ?? 30_000
   const headers: Record<string, string> = {
-    'X-Api-Key': config.apiKey,
+    'X-Api-Key': apiKey,
     'Content-Type': 'application/json',
   }
 
   return {
+    async healthCheck() {
+      // LNbits answers payment lookups without a valid key, so read the wallet instead.
+      const res = await fetch(`${baseUrl}/api/v1/wallet`, {
+        headers: { 'X-Api-Key': apiKey },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      const wallet = await res.json().catch(() => null) as { balance?: unknown } | null
+      return res.ok && typeof wallet?.balance === 'number'
+    },
+
     async createInvoice(amountSats: number, memo?: string): Promise<Invoice> {
       const res = await fetch(`${baseUrl}/api/v1/payments`, {
         method: 'POST',
@@ -42,6 +53,7 @@ export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
           amount: amountSats,
           memo: memo ?? 'toll-booth payment',
         }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
@@ -57,11 +69,12 @@ export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
     async checkInvoice(paymentHash: string): Promise<InvoiceStatus> {
       if (!PAYMENT_HASH_RE.test(paymentHash)) throw new Error('Invalid payment hash')
       const res = await fetch(`${baseUrl}/api/v1/payments/${paymentHash}`, {
-        headers: { 'X-Api-Key': config.apiKey },
+        headers: { 'X-Api-Key': apiKey },
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
-      if (res.status === 404) return { paid: false }
+      if (res.status === 404) return { paid: false, notFound: true }
 
       if (!res.ok) {
         const text = await res.text().catch(() => '')
@@ -80,6 +93,7 @@ export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
         method: 'POST',
         headers,
         body: JSON.stringify({ out: true, bolt11 }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
@@ -92,7 +106,8 @@ export function lnbitsBackend(config: LNbitsConfig): LightningBackend {
 
       // Look up the completed payment to retrieve the preimage
       const detailRes = await fetch(`${baseUrl}/api/v1/payments/${payData.checking_id}`, {
-        headers: { 'X-Api-Key': config.apiKey },
+        headers: { 'X-Api-Key': apiKey },
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 

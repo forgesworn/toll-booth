@@ -157,10 +157,10 @@ Invoice payment is verified via the Lightning backend's `checkInvoice()` method.
 
 Cashu ecash payments use a lease-based crash recovery system:
 
-1. **Claim phase** - the payment hash is claimed with a lease (default 60 seconds). The claim is atomic; concurrent requests for the same payment hash are rejected.
+1. **Claim phase** - the payment hash is claimed with a 30-second lease, which is renewed while `redeemCashu` runs. The claim is atomic; concurrent requests for the same payment hash are rejected.
 2. **Redemption phase** - the operator's `redeemCashu` callback verifies and redeems the token with the Cashu mint.
 3. **Settlement phase** - on success, credits are granted and the claim is settled. On failure, the lease expires and the claim becomes available for recovery.
-4. **Recovery** - on startup, `recoverPendingClaims()` retries any claims that were leased but never settled (crash between claim and settlement).
+4. **Recovery** - on startup, `recoverPendingClaims()` retries claims that were leased but never settled (crash between claim and settlement), one at a time. A `redeemCashu` call that never finishes holds up the rest, so give it a timeout.
 
 **Operator responsibility:** Your `redeemCashu` callback must be idempotent for the same `paymentHash`. If the process crashes after redeeming with the mint but before settling in toll-booth, recovery will call your callback again.
 
@@ -252,7 +252,7 @@ The default SQLite storage uses WAL mode for concurrent read performance. Three 
 - **`invoices`** - pending and settled invoices (pruned hourly by default)
 - **`cashu_claims`** - Cashu redemption leases for crash recovery
 
-Expired invoices are pruned automatically (default: older than 24 hours). Invoices with pending Cashu claims are protected from pruning.
+Expired invoices are pruned automatically (default: older than 24 hours). An invoice with an unresolved Cashu claim is kept until that long after the claim's last lease ended, and the hourly cleanup then removes both.
 
 ### Database path
 

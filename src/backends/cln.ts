@@ -1,4 +1,4 @@
-import { backendUrl, requireCredential } from './config.js'
+import { backendUrl, headerCredential } from './config.js'
 import { randomBytes } from 'node:crypto'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
 import { PAYMENT_HASH_RE } from '../core/types.js'
@@ -25,10 +25,10 @@ export interface ClnConfig {
  */
 export function clnBackend(config: ClnConfig): LightningBackend {
   const baseUrl = backendUrl('clnBackend', config.url)
-  requireCredential('clnBackend', 'rune', config.rune)
+  const rune = headerCredential('clnBackend', 'rune', config.rune)
   const timeoutMs = config.timeout ?? 30_000
   const headers: Record<string, string> = {
-    'Rune': config.rune,
+    'Rune': rune,
   }
 
   return {
@@ -43,6 +43,7 @@ export function clnBackend(config: ClnConfig): LightningBackend {
           label,
           description: memo ?? 'toll-booth payment',
         }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 
@@ -57,10 +58,14 @@ export function clnBackend(config: ClnConfig): LightningBackend {
 
     async checkInvoice(paymentHash: string): Promise<InvoiceStatus> {
       if (!PAYMENT_HASH_RE.test(paymentHash)) throw new Error('Invalid payment hash')
-      const res = await fetch(
-        `${baseUrl}/v1/listinvoices?payment_hash=${paymentHash}`,
-        { headers, signal: AbortSignal.timeout(timeoutMs) },
-      )
+      // clnrest answers 405 to GET, even for read-only methods
+      const res = await fetch(`${baseUrl}/v1/listinvoices`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payment_hash: paymentHash }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      })
 
       if (!res.ok) {
         const text = await res.text().catch(() => '')
@@ -75,7 +80,9 @@ export function clnBackend(config: ClnConfig): LightningBackend {
       }
 
       const inv = data.invoices[0]
-      if (!inv || inv.status !== 'paid') return { paid: false }
+      if (!inv) return { paid: false, notFound: true }
+      if (inv.status === 'unpaid' || inv.status === 'expired') return { paid: false }
+      if (inv.status !== 'paid') throw new Error('CLN checkInvoice returned an unknown invoice status')
 
       return {
         paid: true,
@@ -88,6 +95,7 @@ export function clnBackend(config: ClnConfig): LightningBackend {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ bolt11 }),
+        redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
       })
 

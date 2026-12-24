@@ -312,7 +312,7 @@ export function createWebStandardInvoiceStatusHandler(
         )
       }
       return Response.json(
-        { paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix },
+        { paid: result.paid, preimage: result.preimage, token_suffix: result.tokenSuffix, check_failed: result.checkFailed, cashu_pending: result.cashuPending },
         { headers: appendVary(applyNoStoreHeaders(new Headers()), 'Accept') },
       )
     } catch {

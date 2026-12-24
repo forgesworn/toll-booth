@@ -1,4 +1,4 @@
-import { NwcClient, inspectNwcConnection } from '@forgesworn/nwc-kit'
+import { NwcClient, NwcError, inspectNwcConnection } from '@forgesworn/nwc-kit'
 import type { NwcTransport } from '@forgesworn/nwc-kit'
 import { tryDecodeBolt11, verifyInvoiceCommitment, verifyPreimage } from 'farrier-kit'
 import type { LightningBackend, Invoice, InvoiceStatus } from '../types.js'
@@ -69,14 +69,32 @@ export function nwcBackend(config: NwcConfig): LightningBackend {
 
     async checkInvoice(paymentHash: string): Promise<InvoiceStatus> {
       if (!/^[0-9a-f]{64}$/i.test(paymentHash)) return { paid: false }
+      let transaction
       try {
-        const transaction = await getClient().lookupInvoice({ payment_hash: paymentHash })
-        if (transaction.state !== 'settled' || !transaction.preimage) return { paid: false }
-        if (!verifyPreimage(transaction.preimage, paymentHash)) return { paid: false }
-        return { paid: true, preimage: transaction.preimage }
-      } catch {
-        return { paid: false }
+        transaction = await getClient().lookupInvoice({ payment_hash: paymentHash })
+      } catch (err) {
+        if (err instanceof NwcError && err.walletCode === 'NOT_FOUND') return { paid: false, notFound: true }
+        throw err
       }
+      // `state` is optional in NIP-47. Without it, only `settled_at` shows payment:
+      // the wallet that issued the invoice knows the preimage before it is paid.
+      const settled = transaction.state ? transaction.state === 'settled' : !!transaction.settled_at
+      if (settled && transaction.preimage && verifyPreimage(transaction.preimage, paymentHash)) {
+        return { paid: true, preimage: transaction.preimage }
+      }
+      // The preimage is optional too. Without a valid one, the hash and the invoice must each be
+      // for this invoice if given, and an invoice we cannot read could be any. If the answer has
+      // neither, only an explicit unpaid state counts: an empty answer does not.
+      const named = [
+        transaction.payment_hash,
+        transaction.invoice && (tryDecodeBolt11(transaction.invoice)?.paymentHashHex ?? 'unreadable'),
+      ].filter(Boolean)
+      if (named.length ? named.some(hash => hash !== paymentHash.toLowerCase()) : settled || !transaction.state) {
+        throw new Error('NWC wallet answer does not show that it is for this invoice')
+      }
+      // "Not settled", but with a settlement time, does not show that it is unpaid
+      if (!settled && transaction.settled_at) throw new Error('NWC wallet answer contradicts itself')
+      return { paid: settled }
     },
 
     async sendPayment(bolt11: string): Promise<{ preimage: string }> {

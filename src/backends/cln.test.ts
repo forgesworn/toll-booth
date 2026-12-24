@@ -82,7 +82,9 @@ describe('clnBackend', () => {
       const status = await backend.checkInvoice('d'.repeat(64))
 
       const [url, opts] = mockFetch.mock.calls[0]
-      expect(url).toBe('https://localhost:3010/v1/listinvoices?payment_hash=' + 'd'.repeat(64))
+      expect(url).toBe('https://localhost:3010/v1/listinvoices')
+      expect(opts.method).toBe('POST')
+      expect(JSON.parse(opts.body)).toEqual({ payment_hash: 'd'.repeat(64) })
       expect(opts.signal).toBeInstanceOf(AbortSignal)
       expect(status.paid).toBe(true)
       expect(status.preimage).toBe('c'.repeat(64))
@@ -119,8 +121,12 @@ describe('clnBackend', () => {
         json: async () => ({ invoices: [] }),
       })
 
-      const status = await backend.checkInvoice('0'.repeat(64))
-      expect(status.paid).toBe(false)
+      await expect(backend.checkInvoice('0'.repeat(64))).resolves.toEqual({ paid: false, notFound: true })
+    })
+
+    it('throws when the invoice has no known status', async () => {
+      mockFetch.mockResolvedValueOnce(Response.json({ invoices: [{}] }))
+      await expect(backend.checkInvoice('0'.repeat(64))).rejects.toThrow('unknown invoice status')
     })
 
     it('throws on 401 (auth failure)', async () => {

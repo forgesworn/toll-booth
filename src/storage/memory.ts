@@ -130,6 +130,10 @@ export function memoryStorage(): StorageBackend {
         }))
     },
 
+    hasPendingClaim(paymentHash: string): boolean {
+      return claims.has(paymentHash) && !settled.has(paymentHash)
+    },
+
     tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined {
       if (settled.has(paymentHash)) return undefined
       const claim = claims.get(paymentHash)
@@ -194,7 +198,8 @@ export function memoryStorage(): StorageBackend {
     pruneExpiredInvoices(maxAgeMs: number): number {
       const now = Date.now()
       for (const [id, row] of challenges) if (row.expiresAt <= now) challenges.delete(id)
-      const cutoff = new Date(now - maxAgeMs).toISOString()
+      // An age too large for a date gives null, not an error, and then no invoice is too old
+      const cutoff = new Date(now - maxAgeMs).toJSON()
       let pruned = 0
       for (const [hash, inv] of invoices) {
         if (inv.createdAt < cutoff && !claims.has(hash)) {

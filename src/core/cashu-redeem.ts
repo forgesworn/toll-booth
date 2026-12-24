@@ -36,10 +36,9 @@ export async function handleCashuRedeem(
       return { success: false, error: 'Invalid request: token, paymentHash, and statusToken required', status: 400 }
     }
 
+    const unknownInvoice = { success: false, error: 'Unknown payment hash or invalid status token', status: 400 } as const
     const invoice = deps.storage.getInvoiceForStatus(paymentHash, statusToken)
-    if (!invoice) {
-      return { success: false, error: 'Unknown payment hash or invalid status token', status: 400 }
-    }
+    if (!invoice) return unknownInvoice
 
     // Fast path: already settled
     if (deps.storage.isSettled(paymentHash)) {
@@ -73,7 +72,7 @@ export async function handleCashuRedeem(
             return { success: false, error: 'Redeem callback returned negative or invalid amount', status: 500 }
           }
           if (invoice.amountSats !== undefined && credited > invoice.amountSats) {
-            return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 400 }
+            return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
           }
           const settlementSecret = randomBytes(32).toString('hex')
           const newlySettled = deps.storage.settleWithCredit(paymentHash, credited, settlementSecret)
@@ -88,6 +87,8 @@ export async function handleCashuRedeem(
         }
       }
 
+      // No claim was made if another process pruned the invoice in the meantime
+      if (!deps.storage.getInvoiceForStatus(paymentHash, statusToken)) return unknownInvoice
       return { success: false, state: 'pending', retryAfterMs: 2000 }
     }
 
@@ -101,9 +102,11 @@ export async function handleCashuRedeem(
       }
       if (invoice.amountSats !== undefined && credited !== invoice.amountSats) {
         report('cashuMismatch')
-        // Reject overpayment to prevent credit inflation via a malicious redeem callback
+        // Reject overpayment to prevent credit inflation via a malicious redeem callback.
+        // The mint has taken the token, so this is not a refusal the payer can safely
+        // follow with another payment.
         if (credited > invoice.amountSats) {
-          return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 400 }
+          return { success: false, error: 'Redeemed amount exceeds invoice amount', status: 500 }
         }
       }
       const settlementSecret = randomBytes(32).toString('hex')

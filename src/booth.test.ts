@@ -80,6 +80,29 @@ function setup(overrides?: Partial<{
 }
 
 describe('Booth', () => {
+  // An invoice left without its claim would be offered for payment a second time
+  it.each([
+    ['memory', () => memoryStorage()],
+    ['SQLite', () => sqliteStorage({ path: ':memory:' })],
+  ])('removes an unresolved Cashu claim and its invoice in the same cleanup, with %s storage', async (_name, open) => {
+    vi.useFakeTimers()
+    try {
+      const storage = open()
+      const booth = new Booth({
+        adapter: 'web-standard', storage, upstream: 'http://localhost', pricing: {}, invoiceMaxAgeMs: 1,
+        redeemCashu: async () => { throw new Error('mint offline') }, rootKey: randomBytes(32).toString('hex'),
+      })
+      storage.storeInvoice('invoice', 'lnbc1', 100, 'mac', 'token')
+      storage.claimForRedeem('invoice', 'cashuA', -1000)
+      vi.advanceTimersByTime(3_600_000)
+      expect(storage.pendingClaims()).toEqual([])
+      expect(storage.getInvoice('invoice')).toBeUndefined()
+      booth.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   describe('dbPath persistence', () => {
     it('persists data across Booth instances with the same dbPath', async () => {
       const dbPath = `/tmp/toll-booth-persist-${Date.now()}-${Math.random().toString(16).slice(2)}.db`

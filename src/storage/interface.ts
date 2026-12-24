@@ -63,10 +63,17 @@ export interface StorageBackend {
    * Returns true if newly claimed, false if already claimed or settled.
    * Sets a lease that expires after `leaseMs` milliseconds (default 30000).
    * The claim persists across restarts for crash recovery.
+   * If several processes share the storage, also return false when the invoice is gone, and
+   * check that in the same transaction: another process may prune it just before the claim.
    */
   claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean
   /** Returns all claims that were never settled (for crash recovery on startup). */
   pendingClaims(): PendingClaim[]
+  /**
+   * Whether this payment has a claim that was never settled. Payment pages ask every few
+   * seconds, so implement it as a keyed lookup. Without it, `pendingClaims()` is searched.
+   */
+  hasPendingClaim?(paymentHash: string): boolean
   /**
    * Atomically acquire an exclusive recovery lease on an existing pending claim.
    * Only succeeds if the claim exists, is not settled, and the previous lease has expired.
@@ -83,9 +90,14 @@ export interface StorageBackend {
   pendingInvoiceCount(clientIp: string): number
   getInvoice(paymentHash: string): StoredInvoice | undefined
   getInvoiceForStatus(paymentHash: string, statusToken: string): StoredInvoice | undefined
-  /** Delete invoices older than maxAgeMs. Returns the number of deleted rows. */
+  /** Delete invoices older than maxAgeMs, except those with a claim. Returns the number of deleted rows. */
   pruneExpiredInvoices(maxAgeMs: number): number
-  /** Delete zero-balance credits and aged settlements/claims. Returns total deleted rows. */
+  /**
+   * Delete zero-balance credits and aged settlements/claims. Returns total deleted rows.
+   * Run it before `pruneExpiredInvoices`, so an invoice goes together with its claim.
+   * Keep an unsettled claim until `maxAgeMs` after its last lease ended: a recovery that stalls
+   * can still succeed, and the payer then needs the invoice to collect the token.
+   */
   pruneStaleRecords(maxAgeMs: number): number
   createSession(session: { sessionId: string, paymentHash: string, balanceSats: number, depositSats: number, bearerToken: string, expiresAt: string, returnInvoice?: string }): void
   /**

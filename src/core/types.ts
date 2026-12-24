@@ -152,6 +152,10 @@ export interface CreateInvoiceResult {
 export interface InvoiceStatusResult {
   found: boolean
   paid: boolean
+  /** The Lightning lookup failed, so `paid: false` may be wrong. */
+  checkFailed?: boolean
+  /** A Cashu token was submitted and may still settle this unpaid invoice. */
+  cashuPending?: boolean
   preimage?: string
   tokenSuffix?: string
   invoice?: StoredInvoice

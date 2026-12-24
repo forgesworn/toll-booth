@@ -54,10 +54,10 @@ function startTestDemoServer(): Promise<{ port: number; server: Server; upstream
       }
     })
 
-    upstreamServer.listen(0, () => {
+    upstreamServer.listen(0, '127.0.0.1', () => {
       const upstreamAddr = upstreamServer.address()
       const upstreamPort = typeof upstreamAddr === 'object' && upstreamAddr ? upstreamAddr.port : 0
-      const upstreamUrl = `http://localhost:${upstreamPort}`
+      const upstreamUrl = `http://127.0.0.1:${upstreamPort}`
 
       const engine = createTollBooth({
         backend,
@@ -138,7 +138,7 @@ function startTestDemoServer(): Promise<{ port: number; server: Server; upstream
         })
       })
 
-      server.listen(0, () => {
+      server.listen(0, '127.0.0.1', () => {
         const addr = server.address()
         const port = typeof addr === 'object' && addr ? addr.port : 0
         resolve({ port, server, upstreamServer })
@@ -165,7 +165,7 @@ describe('demo server', () => {
     server = result.server
     upstreamServer = result.upstreamServer
 
-    const res = await fetch(`http://localhost:${port}/api/joke`)
+    const res = await fetch(`http://127.0.0.1:${port}/api/joke`)
     expect(res.status).toBe(200)
     const body = await readJson(res)
     expect(body).toHaveProperty('setup')
@@ -175,11 +175,11 @@ describe('demo server', () => {
   it('returns 402 after free tier is exhausted', async () => {
     // First request already consumed one free request above
     // Second free request
-    const res2 = await fetch(`http://localhost:${port}/api/joke`)
+    const res2 = await fetch(`http://127.0.0.1:${port}/api/joke`)
     expect(res2.status).toBe(200)
 
     // Third request should be 402 (free tier was 2)
-    const res3 = await fetch(`http://localhost:${port}/api/joke`)
+    const res3 = await fetch(`http://127.0.0.1:${port}/api/joke`)
     expect(res3.status).toBe(402)
     const body = await readJson(res3)
     const l402 = (body as any).l402
@@ -192,7 +192,7 @@ describe('demo server', () => {
 
   it('accepts L402 authorisation after payment', async () => {
     // Create an invoice
-    const invoiceRes = await fetch(`http://localhost:${port}/create-invoice`, {
+    const invoiceRes = await fetch(`http://127.0.0.1:${port}/create-invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
@@ -207,7 +207,7 @@ describe('demo server', () => {
     expect(invoice).toHaveProperty('payment_hash')
 
     // Mock backend auto-settles; check invoice status
-    const statusUrl = `http://localhost:${port}${invoice.payment_url}`
+    const statusUrl = `http://127.0.0.1:${port}${invoice.payment_url}`
     const statusRes = await fetch(statusUrl)
     expect(statusRes.status).toBe(200)
     const status = await readJson(statusRes) as { paid: boolean; preimage: string }
@@ -216,7 +216,7 @@ describe('demo server', () => {
 
     // Use L402 token to access gated endpoint
     const token = `${invoice.macaroon}:${status.preimage}`
-    const gatedRes = await fetch(`http://localhost:${port}/api/joke`, {
+    const gatedRes = await fetch(`http://127.0.0.1:${port}/api/joke`, {
       headers: { Authorization: `L402 ${token}` },
     })
     expect(gatedRes.status).toBe(200)
@@ -225,7 +225,7 @@ describe('demo server', () => {
   })
 
   it('returns 404 for unknown upstream routes', async () => {
-    const res = await fetch(`http://localhost:${port}/nonexistent`)
+    const res = await fetch(`http://127.0.0.1:${port}/nonexistent`)
     // Unpriced route passes through to upstream, which returns 404
     expect(res.status).toBe(404)
   })

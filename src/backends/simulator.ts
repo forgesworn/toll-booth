@@ -34,7 +34,8 @@ export function paymentSimulator(): LightningBackend & {
     async checkInvoice(hash) {
       online()
       const invoice = invoices.get(hash)
-      return invoice?.paid ? { paid: true, preimage: invoice.preimage } : { paid: false }
+      if (!invoice) return { paid: false, notFound: true }
+      return invoice.paid ? { paid: true, preimage: invoice.preimage } : { paid: false }
     },
     settle(hash) {
       online()

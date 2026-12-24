@@ -1,8 +1,9 @@
-import { createHash, timingSafeEqual, randomBytes } from 'node:crypto'
+import { timingSafeEqual, randomBytes } from 'node:crypto'
 import { assertValidRootKey, mintMacaroon, verifyMacaroon } from '../macaroon.js'
 import type { StorageBackend } from '../storage/interface.js'
 import type { LightningBackend } from '../types.js'
 import type { TollBoothRequest } from './types.js'
+import { isValidLightningPreimage } from './preimage.js'
 import type { PaymentRail, PriceInfo, ChallengeFragment, RailVerifyResult } from './payment-rail.js'
 
 export interface L402RailConfig {
@@ -124,10 +125,4 @@ export function createL402Rail(config: L402RailConfig): PaymentRail {
       }
     },
   }
-}
-
-function isValidLightningPreimage(preimage: string, paymentHash: string): boolean {
-  if (!/^[0-9a-f]{64}$/i.test(preimage)) return false
-  const computed = createHash('sha256').update(Buffer.from(preimage, 'hex')).digest()
-  return timingSafeEqual(computed, Buffer.from(paymentHash, 'hex'))
 }
