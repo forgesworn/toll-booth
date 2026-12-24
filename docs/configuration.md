@@ -63,6 +63,7 @@ At least one payment method is required. Multiple rails can be active simultaneo
 | `ietfPayment` | `IETFPaymentConfig` | MPP Lightning charge using draft-httpauth-payment-01. Default `Authorization`. Set `header: 'Payment-Authorization'` for separate app credentials. `forwardBearer: true` also passes the app Bearer token to the configured proxy upstream in this mode. Requires `realm`. Optional `hmacSecret` (auto-derived from rootKey), `challengeExpirySecs` (default 900), `description`. Requires a Lightning backend. |
 | `ietfSession` | `SessionConfig` | toll-booth session extension for streaming payments. Requires `ietfPayment` and a Lightning backend with `sendPayment()`. Optional `maxSessionDurationMs`, `maxDepositSats`, `sessionPruneIntervalMs`. |
 | `redeemCashu` | `(token: string, paymentHash: string) => Promise<number>` | Cashu redemption callback. Returns credited amount in sats. Must be idempotent for crash recovery. Enables Cashu option on the payment page. |
+| `creditBothPayments` | `boolean` | Default `false`: if a payer pays one invoice with both Cashu and Lightning, only the first payment is credited. `true` credits both. Set it only if `redeemCashu` never pays the booth's own invoice, or one payment could be credited twice. Custom storage needs `settleSecondCredit()`. [How it works](https://github.com/forgesworn/toll-booth/blob/main/docs/security.md#one-invoice-paid-twice). |
 
 For MPP charges and sessions, custom storage must implement `paymentChallenges.put(id, paymentHash, expiresAt)` and `paymentChallenges.get(id)`. Use Unix milliseconds for expiry, return `undefined` for missing or expired entries and prune expired rows. Share the challenge and settlement stores across workers. The built-in memory and SQLite stores include this interface. Drain outstanding challenges before upgrading from a version without this store. Sessions also check this store. A deposit paid against a session challenge issued by an earlier version, or before a `memoryStorage()` restart, cannot open or top up a session and needs a manual refund. Session challenges expire within 15 minutes, so let them expire before upgrading.
 
@@ -109,7 +110,7 @@ Three optional callbacks for observing the payment lifecycle. Fire synchronously
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `onPayment` | `(event: PaymentEvent) => void` | Fired once per payment hash on first successful authentication. Event: `{ timestamp, paymentHash, amountSats, currency, rail }`. |
+| `onPayment` | `(event: PaymentEvent) => void` | Fired once for a payment: when `Booth` settles a Cashu token, when a request with a new proof adds credit, or when a request that pays only for itself is accepted. Added credit is reported even if that request is refused because it costs more than the balance; a custom rail must return `settlement` for this. The Hono payment app does not report Cashu tokens it settles. A payment is not reported if the process stops, or its storage fails, just after crediting it. With `creditBothPayments`, one invoice can send two events with the same `paymentHash`, one with `rail: 'cashu'` and one with `rail: 'l402'`. Event: `{ timestamp, paymentHash, amount, amountSats, currency, rail }`. `amount` is in sats or US cents; `amountSats` is 0 for a payment in US cents. |
 | `onRequest` | `(event: RequestEvent) => void` | Fired on every authenticated or free-tier request. Event: `{ timestamp, endpoint, satsDeducted, remainingBalance, latencyMs, authenticated, currency, tier }`. |
 | `onChallenge` | `(event: ChallengeEvent) => void` | Fired when a 402 payment challenge is issued. Event: `{ timestamp, endpoint, amountSats }`. |
 
@@ -190,5 +191,6 @@ This is the L402 flow. The other rails (xcashu, LNURLcash, x402 and IETF Payment
 | `backend` | `LightningBackend` | Lightning backend used to create invoices. |
 | `maxPendingPerIp` | `number` | Equivalent of `invoiceRateLimit.maxPendingPerIp`. |
 | `cashuRedeem` | `(token, paymentHash) => Promise<number>` | Equivalent of `redeemCashu`; enables `/cashu-redeem`. |
+| `creditBothPayments` | `boolean` | As on `Booth`. Set it only if `cashuRedeem` never pays the booth's own invoice. Set it on `createTollBooth()` too, or only the first payment is credited. |
 | `serviceName` | `string` | Name used in invoice descriptions. Defaults to `'toll-booth'`. |
 | `getClientIp` | `(c: Context) => string` | Custom client IP resolver. |

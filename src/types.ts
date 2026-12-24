@@ -309,6 +309,14 @@ export interface BoothConfig extends PricingOptions {
    */
   redeemCashu?: (token: string, paymentHash: string) => Promise<number>
 
+  /**
+   * Credit both payments when a payer pays one invoice with Cashu and with Lightning. Default
+   * `false`: only the first is credited. Set it only if `redeemCashu` never pays the booth's own
+   * invoice, for example by melting the token into it. If it does, every such payment could be
+   * credited twice. Custom storage must implement `settleSecondCredit()`.
+   */
+  creditBothPayments?: boolean
+
   /** x402 stablecoin payment rail configuration. */
   x402?: X402RailConfig
 
@@ -397,6 +405,7 @@ export interface PaymentEvent {
   /** Amount in native units (sats or US cents). */
   amount?: number
   timestamp: string
+  /** With `creditBothPayments`, one invoice can send two events. `rail` tells them apart. */
   paymentHash: string
   amountSats: number
   currency?: Currency  // 'sat' | 'usd', defaults to 'sat'

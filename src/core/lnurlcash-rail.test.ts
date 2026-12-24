@@ -3,6 +3,7 @@ import { createMockMint } from 'lnurlcash-conformance/mock-mint'
 import type { MockMint } from 'lnurlcash-conformance/mock-mint'
 import { randomBytes } from 'node:crypto'
 import { createLnurlcashRail, encodeLnurlcashRequest, LNURLCASH_REQUEST_PREFIX } from './lnurlcash-rail.js'
+import { createTollBooth } from './toll-booth.js'
 import { memoryStorage } from '../storage/memory.js'
 import type { TollBoothRequest } from './types.js'
 import type { LnurlcashRailConfig } from '../types.js'
@@ -175,8 +176,23 @@ describe('lnurlcash-rail', () => {
       expect(result.currency).toBe('sat')
       expect(result.creditBalance).toBe(21)
       expect(result.paymentId).toMatch(/^[0-9a-f]{64}$/)
+      expect(result.settlement).toEqual({ id: result.paymentId, amount: 21 })
       expect(storage.isSettled(result.paymentId)).toBe(true)
       expect(storage.balance(result.paymentId, 'sat')).toBe(21)
+    })
+
+    it.each(['/api', '/free'])('reports a payment only if it is credited: %s', async path => {
+      for (const railHasStorage of [true, false]) {
+        const storage = memoryStorage()
+        const onPayment = vi.fn()
+        const engine = createTollBooth({
+          storage, onPayment, pricing: { '/api': 10, '/free': 0 }, upstream: 'http://localhost', rootKey: 'a'.repeat(64),
+          rails: [createLnurlcashRail(config, railHasStorage ? storage : undefined)],
+        })
+        const result = await engine.handle({ ...makeReq({ 'x-lnurlcash': fundedNote(mint, 21_000) }), path })
+        expect(result.action).toBe(railHasStorage || path === '/free' ? 'proxy' : 'challenge')
+        expect(onPayment.mock.calls).toEqual(railHasStorage ? [[expect.objectContaining({ amount: 21, rail: 'lnurlcash' })]] : [])
+      }
     })
 
     it('burns the presented note, so the same note cannot be replayed', async () => {

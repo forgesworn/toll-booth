@@ -238,6 +238,8 @@ export function createLnurlcashRail(config: LnurlcashRailConfig, storage?: Stora
             mode: 'credit',
             currency: unit,
             creditBalance: creditedSats,
+            // Without storage nothing is credited, so there is no payment to report
+            settlement: storage ? { id: paymentId, amount: creditedSats } : null,
           }
         } finally {
           handOver(rotated.k1, info.maxWithdrawable, certificate)

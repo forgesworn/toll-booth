@@ -18,7 +18,8 @@ import { createIETFPaymentRail } from './core/ietf-payment.js'
 import { sqliteStorage } from './storage/sqlite.js'
 import { StatsCollector } from './stats.js'
 import { createHash, randomBytes } from 'node:crypto'
-import { REDEEM_LEASE_MS } from './core/cashu-redeem.js'
+import { REDEEM_LEASE_MS, acquireClaim, assertSecondCredit, creditRedemption } from './core/cashu-redeem.js'
+import type { CashuRedeemDeps } from './core/cashu-redeem.js'
 
 import {
   createExpressMiddleware,
@@ -90,8 +91,8 @@ export class Booth<A extends AdapterType = AdapterType> {
   private readonly engine: ReturnType<typeof createTollBooth>
   private readonly rootKey: string
   private readonly redeemCashu?: (token: string, paymentHash: string) => Promise<number>
+  private readonly creditDeps: Omit<CashuRedeemDeps, 'redeem'>
   private readonly pruneTimer?: ReturnType<typeof setInterval>
-  private readonly reportCashu: (event: { paymentHash: string; credited: number }) => void
   private readonly stopSessionSweep?: () => void
   private closed = false
 
@@ -137,6 +138,7 @@ export class Booth<A extends AdapterType = AdapterType> {
     }
     this.storage = config.storage ?? sqliteStorage({ path: config.dbPath ?? './toll-booth.db' })
     if (config.persistStats && !this.storage.usageStore) throw new Error('persistStats requires storage with a usageStore')
+    assertSecondCredit(config.creditBothPayments, this.storage)
     this.stats = new StatsCollector(config.persistStats ? this.storage.usageStore : undefined)
 
     const defaultAmount = config.defaultInvoiceAmount ?? 1000
@@ -151,10 +153,13 @@ export class Booth<A extends AdapterType = AdapterType> {
       observe(e => stats.recordPayment(e), event)
       observe(userOnPayment, event)
     }
-    this.reportCashu = ({ paymentHash, credited }) => onPayment({
-      timestamp: new Date().toISOString(), paymentHash, amount: credited,
-      amountSats: credited, currency: 'sat', rail: 'cashu',
-    })
+    this.creditDeps = {
+      backend: config.backend, creditBothPayments: config.creditBothPayments, storage: this.storage,
+      onSettled: ({ paymentHash, credited }) => onPayment({
+        timestamp: new Date().toISOString(), paymentHash, amount: credited,
+        amountSats: credited, currency: 'sat', rail: 'cashu',
+      }),
+    }
 
     const normalisedPricing = normalisePricingTable(config.pricing)
 
@@ -162,7 +167,7 @@ export class Booth<A extends AdapterType = AdapterType> {
     const rails: PaymentRail[] = []
 
     if (config.backend || config.redeemCashu) {
-      rails.push(createL402Rail({ rootKey: this.rootKey, storage: this.storage, defaultAmount, backend: config.backend, serviceName: config.serviceName }))
+      rails.push(createL402Rail({ rootKey: this.rootKey, storage: this.storage, defaultAmount, backend: config.backend, serviceName: config.serviceName, creditBothPayments: config.creditBothPayments }))
     }
 
     if (config.x402) {
@@ -274,7 +279,7 @@ export class Booth<A extends AdapterType = AdapterType> {
     }
 
     const cashuRedeemDeps = config.redeemCashu
-      ? { redeem: config.redeemCashu, storage: this.storage, onSettled: this.reportCashu }
+      ? { ...this.creditDeps, redeem: config.redeemCashu }
       : undefined
 
     // Keep handler inference tied to the adapter chosen at construction.
@@ -349,7 +354,7 @@ export class Booth<A extends AdapterType = AdapterType> {
 
       // Respect active leases so startup recovery does not race in-flight requests
       // (or another process already handling this claim).
-      const leasedClaim = this.storage.tryAcquireRecoveryLease(claim.paymentHash, REDEEM_LEASE_MS)
+      const leasedClaim = acquireClaim(this.creditDeps, claim.paymentHash)
       if (!leasedClaim) continue
 
       const timer = setInterval(() => {
@@ -366,10 +371,7 @@ export class Booth<A extends AdapterType = AdapterType> {
           report('cashuOverpayment')
           continue
         }
-        if (this.storage.settleWithCredit(leasedClaim.paymentHash, credited, randomBytes(32).toString('hex'))) {
-          this.reportCashu({ paymentHash: leasedClaim.paymentHash, credited })
-          recovered++
-        }
+        if (creditRedemption(this.creditDeps, leasedClaim, invoice?.bolt11, credited).added) recovered++
       } catch {
         // Transient failure (network, mint outage) — leave claim pending
         // for the next recovery attempt. Do NOT settle with 0.

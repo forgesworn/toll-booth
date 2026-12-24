@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createXCashuRail } from './xcashu-rail.js'
+import { createTollBooth } from './toll-booth.js'
+import { memoryStorage } from '../storage/memory.js'
 import type { TollBoothRequest } from './types.js'
 
 function makeReq(headers: Record<string, string | undefined> = {}, path = '/api'): TollBoothRequest {
@@ -184,6 +186,43 @@ describe('xcashu-rail verify (mocked)', () => {
     expect(result.mode).toBe('credit')
     expect(result.currency).toBe('sat')
     expect(result.creditBalance).toBe(10)
+  })
+
+  it('reports a token to onPayment even if mint fees leave less than the price', async () => {
+    const wallet = { loadMint: vi.fn().mockResolvedValue(undefined), receive: vi.fn().mockResolvedValue([{ amount: 9 }]) }
+    MockWallet.mockImplementation(function (this: any) { Object.assign(this, wallet) })
+    const storage = memoryStorage()
+    const onPayment = vi.fn()
+    const engine = createTollBooth({
+      storage, onPayment, pricing: { '/api': 10 }, upstream: 'http://localhost', rootKey: 'a'.repeat(64),
+      rails: [createXCashuRail(config, storage)],
+    })
+    expect((await engine.handle(makeReq({ 'x-cashu': 'cashuBvalidtoken' }))).action).toBe('challenge')
+    expect(onPayment.mock.calls).toEqual([[expect.objectContaining({ amount: 9, currency: 'sat', rail: 'xcashu' })]])
+  })
+
+  it.each([['/api', 'challenge'], ['/free', 'proxy']])('reports no payment for a token that is not credited because the rail has no storage: %s', async (path, action) => {
+    const wallet = { loadMint: vi.fn().mockResolvedValue(undefined), receive: vi.fn().mockResolvedValue([{ amount: 10 }]) }
+    MockWallet.mockImplementation(function (this: any) { Object.assign(this, wallet) })
+    const onPayment = vi.fn()
+    const engine = createTollBooth({
+      storage: memoryStorage(), onPayment, pricing: { '/api': 10, '/free': 0 }, upstream: 'http://localhost', rootKey: 'a'.repeat(64),
+      rails: [createXCashuRail(config)],
+    })
+    expect((await engine.handle({ ...makeReq({ 'x-cashu': 'cashuBvalidtoken' }), path })).action).toBe(action)
+    expect(wallet.receive).toHaveBeenCalledTimes(1)
+    expect(onPayment).not.toHaveBeenCalled()
+  })
+
+  it('reports no settlement if storage says that the credit exists already', async () => {
+    const wallet = { loadMint: vi.fn().mockResolvedValue(undefined), receive: vi.fn().mockResolvedValue([{ amount: 9 }]) }
+    MockWallet.mockImplementation(function (this: any) { Object.assign(this, wallet) })
+    const storage = memoryStorage()
+    const pay = () => createXCashuRail(config, storage).verify(makeReq({ 'x-cashu': 'cashuBvalidtoken' }), { sats: 5 })
+    const paid = await pay()
+    expect(paid.settlement).toEqual({ id: paid.paymentId, amount: 9 })
+    storage.settleWithCredit = () => false
+    expect(await pay()).toMatchObject({ authenticated: true, settlement: null })
   })
 
   it('verify settles to storage', async () => {

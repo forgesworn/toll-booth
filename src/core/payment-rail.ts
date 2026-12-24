@@ -70,7 +70,7 @@ export interface RailVerifyResult {
   paymentId: string
   mode: 'per-request' | 'credit' | 'session'
   creditBalance?: number
-  /** A fresh settlement, or null for existing credit. Omit for legacy rail behaviour. */
+  /** A fresh settlement, or null if this request added no credit. Omit for legacy rail behaviour. */
   settlement?: { id: string; amount: number } | null
   /** Close is a control operation, never an upstream request. */
   sessionClosed?: boolean

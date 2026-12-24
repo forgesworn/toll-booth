@@ -23,7 +23,7 @@ export { handleCashuRedeem, REDEEM_LEASE_MS } from './core/cashu-redeem.js'
 export type { CashuRedeemDeps } from './core/cashu-redeem.js'
 
 // Storage
-export type { StorageBackend, StoredInvoice, DebitResult } from './storage/interface.js'
+export type { StorageBackend, StoredInvoice, DebitResult, SecondPayment } from './storage/interface.js'
 export { sqliteStorage } from './storage/sqlite.js'
 export type { SqliteStorageConfig } from './storage/sqlite.js'
 export { memoryStorage } from './storage/memory.js'

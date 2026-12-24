@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { FreeTier, CreditFreeTier, type IFreeTier } from '../free-tier.js'
 import { isBlockedCountry } from '../geo-fence.js'
 import { createL402Rail } from './l402-rail.js'
+import { assertSecondCredit } from './cashu-redeem.js'
 import { normalisePricing, normalisePricingTable, normalisePath, isTieredPricing } from './payment-rail.js'
 import { canonicalisePath } from './request-path.js'
 import type { Currency, PriceInfo, PricingEntry, TieredPricing } from './payment-rail.js'
@@ -98,6 +99,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       : new CreditFreeTier(ft.creditsPerDay)
   }
   const storage = config.storage
+  assertSecondCredit(config.creditBothPayments, storage)
   const journal = config.receipts ? createJournal(config) : undefined
 
   // Booth always provides explicit rails. This fallback exists for direct
@@ -109,6 +111,7 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
       defaultAmount,
       backend: config.backend,
       serviceName: config.serviceName,
+      creditBothPayments: config.creditBothPayments,
     }),
   ]
   if (config.openApi && !config.openApi.openapi.startsWith('3.1.')) throw new Error('Expected OpenAPI 3.1')
@@ -159,6 +162,19 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
   // cannot grow without limit; the oldest id is forgotten first.
   const MAX_SEEN_PAYMENTS = 10_000
   const seenPayments = new Set<string>()
+
+  /** Reports a payment to onPayment, once per payment id. */
+  function reportPayment(paymentHash: string, amount: number, currency: Currency, rail: string): void {
+    if (seenPayments.has(paymentHash)) return
+    if (seenPayments.size >= MAX_SEEN_PAYMENTS) {
+      seenPayments.delete(seenPayments.values().next().value as string)
+    }
+    seenPayments.add(paymentHash)
+    observe(config.onPayment, {
+      timestamp: new Date().toISOString(), paymentHash, rail, amount,
+      amountSats: currency === 'sat' ? amount : 0, currency,
+    })
+  }
 
   function recordEstimate(paymentHash: string, cost: number, currency: Currency, rail: string, endpoint: string): string {
     if (estimatedCosts.size >= MAX_ESTIMATED_COSTS) {
@@ -422,6 +438,14 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
           }
 
           if (result.authenticated) {
+            // The rail has already stored this credit, so report it even if this request is then
+            // refused, for example because it costs more. A per-request payment is not used up
+            // until the debit below, so a refused one must not be reported.
+            const settlement = result.settlement
+            if (settlement && result.mode !== 'per-request') {
+              reportPayment(settlement.id, settlement.amount, result.currency, rail.type)
+            }
+
             if (result.mode === 'session' && result.sessionClosed) {
               return { action: 'respond', status: 200,
                 headers: { ...result.responseHeaders, 'Cache-Control': 'private, no-store' },
@@ -476,23 +500,13 @@ export function createTollBooth(config: TollBoothCoreConfig): TollBoothEngine & 
                 ? storage.balance(result.paymentId, result.currency)
                 : undefined
 
-            // Fire onPayment once per payment id (first time seen)
-            const settlement = result.settlement
-            const paymentHash = settlement?.id ?? result.paymentId
-            if (settlement !== null && !seenPayments.has(paymentHash)) {
-              if (seenPayments.size >= MAX_SEEN_PAYMENTS) {
-                seenPayments.delete(seenPayments.values().next().value as string)
-              }
-              seenPayments.add(paymentHash)
-              const creditedAmount = settlement?.amount ?? result.amountPaid ?? ((remaining ?? 0) + cost)
-              observe(config.onPayment, {
-                timestamp: new Date().toISOString(),
-                paymentHash,
-                rail: rail.type,
-                amount: creditedAmount,
-                amountSats: result.currency === 'sat' ? creditedAmount : 0,
-                currency: result.currency,
-              })
+            // Per-request payments, and rails that do not say what they settled
+            if (settlement === undefined || (settlement && result.mode === 'per-request')) {
+              reportPayment(
+                settlement?.id ?? result.paymentId,
+                settlement?.amount ?? result.amountPaid ?? ((remaining ?? 0) + cost),
+                result.currency, rail.type,
+              )
             }
 
             // Only a credit balance can be reconciled: per-request payments

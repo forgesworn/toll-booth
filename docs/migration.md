@@ -1,5 +1,17 @@
 # Migration Guide
 
+## Upgrading from 7.2.0
+
+If a payer pays one invoice with both Cashu and Lightning, you can now credit both payments. By default only the first is credited, as before.
+
+- **To credit both:** set `creditBothPayments: true` on `Booth`. With Hono, set it on both `createTollBooth()` and `createPaymentApp()`. If you pass your own `rails`, set it on `createL402Rail()` as well. If only one of them has it, only the first payment is credited. Do this only if `redeemCashu` never pays the booth's own invoice. If it does, for example by melting the token into that invoice, there is only one payment, and the payer could be credited for it twice. Before you turn the setting on, let unfinished redemptions finish and stop every process that runs an earlier version or runs without it. A redemption that was ever tried without the setting is credited as one payment, and so is any invoice issued before this upgrade.
+- **Custom backends:** the booth now calls `checkInvoice()` once after a Cashu redemption, without making the payer wait, and prints a warning if the invoice is paid as well.
+- **Custom storage:** `creditBothPayments` needs the new optional method `settleSecondCredit()`, and refuses to start without it. With the setting on, the booth also passes a fifth argument to `settleWithCredit()`, a fourth to `claimForRedeem()` and a third to `tryAcquireRecoveryLease()`. The comments on `StorageBackend` say what to store, and when to refuse a second credit. If your storage ignores these arguments, some or all second payments are not credited. If you do not use the setting, nothing changes. SQLite storage adds a column to its `invoices`, `claims` and `settlements` tables, and a trigger on `claims`, when it opens. If that fails, the booth does not start and those tables stay as they were. 7.2.0 can still use the database after the upgrade.
+- **`onPayment`:** credit added by a request is now reported even if that request is refused, for example because it costs more than the balance. Before, such a payment was never reported. A custom rail must return `settlement` for this. With `creditBothPayments`, one invoice can send two events with the same `paymentHash`, one with `rail: 'cashu'` and one with `rail: 'l402'`. If you record payments by hash alone, use the hash and `rail` together, or the second is lost.
+- **Direct callers of `handleCashuRedeem()`, `createExpressCashuHandler()` or `createWebStandardCashuHandler()`:** pass the Lightning backend as `backend` to get the warning, and `creditBothPayments` if you use it. `Booth` and the Hono payment app do so already. `handleCashuRedeem()` does not check that your storage has `settleSecondCredit()`; the other two do.
+
+---
+
 ## Upgrading from 7.1.1
 
 No API was removed, but check these before you upgrade:

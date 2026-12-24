@@ -463,6 +463,90 @@ describe('reconcile: one estimate per request', () => {
   })
 })
 
+describe('onPayment for a payment whose first request is refused', () => {
+  const lightning = (creditSats: number) => {
+    const { preimage, paymentHash } = makePreimageAndHash()
+    return { paymentHash, authorization: `L402 ${mintMacaroon(ROOT_KEY, paymentHash, creditSats)}:${preimage}` }
+  }
+
+  it('reports it once, with the credited amount, however often the credential is used', async () => {
+    const onPayment = vi.fn()
+    const { paymentHash, authorization } = lightning(5)
+    const engine = createTollBooth(makeConfig({ onPayment, pricing: { '/route': 10, '/cheap': 2 } }))
+    for (const path of ['/route', '/route', '/cheap', '/cheap', '/route']) {
+      const result = await engine.handle(makeRequest({ path, headers: { authorization } }))
+      expect(result.action).toBe(path === '/cheap' ? 'proxy' : 'challenge')
+    }
+    expect(onPayment).toHaveBeenCalledTimes(1)
+    expect(onPayment).toHaveBeenCalledWith(expect.objectContaining({
+      paymentHash, amount: 5, amountSats: 5, currency: 'sat', rail: 'l402',
+    }))
+  })
+
+  it('reports it when the route has no price in sats', async () => {
+    const onPayment = vi.fn()
+    const { paymentHash, authorization } = lightning(5)
+    const engine = createTollBooth(makeConfig({ onPayment, pricing: { '/route': { usd: 3 } } }))
+    expect((await engine.handle(makeRequest({ headers: { authorization } }))).action).toBe('challenge')
+    expect(onPayment.mock.calls).toEqual([[expect.objectContaining({ paymentHash, amount: 5 })]])
+  })
+
+  it('reports it when the debit throws', async () => {
+    const onPayment = vi.fn()
+    const storage = memoryStorage()
+    storage.debit = () => { throw new Error('disk full') }
+    const engine = createTollBooth(makeConfig({ storage, onPayment }))
+    await expect(engine.handle(makeRequest({ headers: { authorization: lightning(1000).authorization } }))).rejects.toThrow('disk full')
+    expect(onPayment).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports nothing for credit that an earlier process granted', async () => {
+    const onPayment = vi.fn()
+    const storage = memoryStorage()
+    const { authorization } = lightning(5)
+    await createTollBooth(makeConfig({ storage })).handle(makeRequest({ headers: { authorization } }))
+    await createTollBooth(makeConfig({ storage, onPayment })).handle(makeRequest({ headers: { authorization } }))
+    expect(onPayment).not.toHaveBeenCalled()
+  })
+
+  // Only the engine marks a per-request payment as used, so a refused one can still be spent
+  it.each([
+    ['is too small', { amountPaid: 5 }, false, 'challenge', []],
+    ['was used before', { amountPaid: 10 }, true, 'challenge', []],
+    ['is accepted', { amountPaid: 10 }, false, 'proxy', [5]],
+  ])('reports a per-request payment only when it is accepted: %s', async (_name, paid, used, action, amounts) => {
+    const onPayment = vi.fn()
+    const storage = memoryStorage()
+    if (used) storage.settle('tx')
+    const engine = createTollBooth(makeConfig({ storage, onPayment, rails: [{
+      type: 'test', creditSupported: false, canChallenge: () => true, detect: () => true,
+      challenge: async () => ({ headers: {}, body: {} }),
+      verify: () => ({ authenticated: true, paymentId: 'tx', mode: 'per-request', currency: 'sat', settlement: { id: 'tx', amount: 5 }, ...paid }),
+    }] }))
+    expect((await engine.handle(makeRequest())).action).toBe(action)
+    expect(onPayment.mock.calls.map(([event]) => event.amount)).toEqual(amounts)
+  })
+
+  // The IETF Payment charge rail, and custom rails from before `settlement` was added
+  it.each([
+    ['credit', {}, 5],
+    ['credit, with the amount', { amountPaid: 4 }, 4],
+    ['per-request', { mode: 'per-request', amountPaid: 4 }, 4],
+  ] as const)('reports a payment once if its rail does not say what it settled: %s', async (_name, extra, amount) => {
+    const onPayment = vi.fn()
+    const storage = memoryStorage()
+    storage.credit('note', 5)
+    const engine = createTollBooth(makeConfig({ storage, onPayment, pricing: { '/route': 2 }, rails: [{
+      type: 'test', creditSupported: true, canChallenge: () => true, detect: () => true,
+      challenge: async () => ({ headers: {}, body: {} }),
+      verify: () => ({ authenticated: true, paymentId: 'note', mode: 'credit', currency: 'sat', ...extra }),
+    }] }))
+    expect((await engine.handle(makeRequest())).action).toBe('proxy')
+    await engine.handle(makeRequest())
+    expect(onPayment.mock.calls).toEqual([[expect.objectContaining({ paymentHash: 'note', amount, rail: 'test' })]])
+  })
+})
+
 describe('strictPricing', () => {
   it('challenges unpriced routes when strictPricing is true', async () => {
     const engine = createTollBooth(makeConfig({ strictPricing: true }))

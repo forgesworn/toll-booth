@@ -18,6 +18,8 @@ export interface PendingClaim {
   paymentHash: string
   token: string
   claimedAt: string
+  /** Set if every attempt to redeem this claim was made with `creditBothPayments` on. */
+  creditBothPayments?: boolean
 }
 
 export interface Session {
@@ -32,6 +34,9 @@ export interface Session {
   closedAt: string | null
   refundPreimage: string | null
 }
+
+/** The payment that may still be credited after an invoice was settled with the other one. */
+export type SecondPayment = 'cashu' | 'lightning'
 
 export interface StorageBackend {
   /** Outstanding Lightning charges, indexed by the opaque HMAC challenge ID. */
@@ -52,12 +57,27 @@ export interface StorageBackend {
   settle(paymentHash: string): boolean
   /** Check whether a payment hash has been settled. */
   isSettled(paymentHash: string): boolean
-  /** Atomically settle and credit in one operation. Returns true if newly settled, false if already was. */
-  settleWithCredit(paymentHash: string, amount: number, settlementSecret?: string, currency?: Currency): boolean
+  /**
+   * Atomically settle and credit in one operation. Returns true if newly settled, false if already was.
+   * If it settles, `secondPayment` is given, and the stored claim says `creditBothPayments` at that
+   * moment, record in the same transaction that one payment of that kind may still be credited with
+   * `settleSecondCredit`. Otherwise record nothing. Read the claim here and do not rely on the
+   * caller: an attempt without the option may have taken the claim over since.
+   */
+  settleWithCredit(
+    paymentHash: string, amount: number, settlementSecret?: string, currency?: Currency, secondPayment?: SecondPayment,
+  ): boolean
   /** Optional secret required for non-preimage L402 authorisation after settlement (e.g. Cashu flow). */
   getSettlementSecret(paymentHash: string): string | undefined
   /** Fill a missing secret for an already settled, funded invoice. Never overwrite a secret or issue credit. */
   repairInvoiceSecret?(paymentHash: string, secret: string): void
+  /**
+   * Use up the second credit that `settleWithCredit` allowed for `payment`, and add `amount` sats,
+   * in one transaction. Returns true only the first time. Return false if none was allowed, or if
+   * it was allowed for the other kind of payment. Never remove the record that it was used, or the
+   * same payment could be credited again. Without this method a second payment is not credited.
+   */
+  settleSecondCredit?(paymentHash: string, payment: SecondPayment, amount: number): boolean
   /**
    * Write-ahead claim with an exclusive lease before an irreversible external call.
    * Returns true if newly claimed, false if already claimed or settled.
@@ -65,8 +85,11 @@ export interface StorageBackend {
    * The claim persists across restarts for crash recovery.
    * If several processes share the storage, also return false when the invoice is gone, and
    * check that in the same transaction: another process may prune it just before the claim.
+   * `creditBothPayments` is passed only while that option is on. Store it with the claim, unless an
+   * unsettled claim on the same invoice was, or may have been, deleted: that one may have been made
+   * without it. This includes every invoice stored before your storage kept track of such claims.
    */
-  claimForRedeem(paymentHash: string, token: string, leaseMs?: number): boolean
+  claimForRedeem(paymentHash: string, token: string, leaseMs?: number, creditBothPayments?: boolean): boolean
   /** Returns all claims that were never settled (for crash recovery on startup). */
   pendingClaims(): PendingClaim[]
   /**
@@ -78,10 +101,13 @@ export interface StorageBackend {
    * Atomically acquire an exclusive recovery lease on an existing pending claim.
    * Only succeeds if the claim exists, is not settled, and the previous lease has expired.
    * Returns the claim if the lease was acquired, undefined otherwise.
+   * Return `creditBothPayments: true` only if it was stored with the claim and is passed here too.
+   * Otherwise clear it for good: this attempt may pay the booth's own invoice. A claim without it
+   * is credited as a single payment.
    */
-  tryAcquireRecoveryLease(paymentHash: string, leaseMs: number): PendingClaim | undefined
+  tryAcquireRecoveryLease(paymentHash: string, leaseMs: number, creditBothPayments?: boolean): PendingClaim | undefined
   /**
-   * Extend an active lease on a pending claim.
+   * Extend an active lease on a pending claim, and leave its `creditBothPayments` as it is.
    * Returns true if extended, false if missing/settled/expired.
    */
   extendRecoveryLease(paymentHash: string, leaseMs: number): boolean
@@ -93,10 +119,12 @@ export interface StorageBackend {
   /** Delete invoices older than maxAgeMs, except those with a claim. Returns the number of deleted rows. */
   pruneExpiredInvoices(maxAgeMs: number): number
   /**
-   * Delete zero-balance credits and aged settlements/claims. Returns total deleted rows.
+   * Delete zero-balance credits and aged claims. Returns total deleted rows. Never delete a
+   * settlement or the record of a second credit: its payment could then be credited again.
    * Run it before `pruneExpiredInvoices`, so an invoice goes together with its claim.
    * Keep an unsettled claim until `maxAgeMs` after its last lease ended: a recovery that stalls
-   * can still succeed, and the payer then needs the invoice to collect the token.
+   * can still succeed, and the payer then needs the invoice to collect the token. When you delete
+   * an unsettled claim, note that on its invoice in the same transaction, for `claimForRedeem`.
    */
   pruneStaleRecords(maxAgeMs: number): number
   createSession(session: { sessionId: string, paymentHash: string, balanceSats: number, depositSats: number, bearerToken: string, expiresAt: string, returnInvoice?: string }): void

@@ -15,7 +15,7 @@ import { assertValidRootKey } from '../macaroon.js'
 import type { CreateInvoiceDeps } from '../core/create-invoice.js'
 import { handleInvoiceStatus, renderInvoiceStatusHtml } from '../core/invoice-status.js'
 import type { InvoiceStatusDeps } from '../core/invoice-status.js'
-import { handleCashuRedeem } from '../core/cashu-redeem.js'
+import { assertSecondCredit, handleCashuRedeem } from '../core/cashu-redeem.js'
 import type { CashuRedeemDeps } from '../core/cashu-redeem.js'
 import { applySecurityHeaders, appendVary, applyUpstreamTollHeaders, clientResponseHeaders, paymentHeaders, isTollHeader, parseForwardedIp } from './proxy-headers.js'
 
@@ -128,6 +128,11 @@ export interface PaymentAppConfig {
   backend?: LightningBackend
   maxPendingPerIp?: number
   cashuRedeem?: CashuRedeemDeps['redeem']
+  /**
+   * As `creditBothPayments` on `Booth`. Set it only if `cashuRedeem` never pays the booth's own
+   * invoice. Set it on `createTollBooth()` too, or only the first payment is credited.
+   */
+  creditBothPayments?: boolean
   getClientIp?: (c: Context) => string
   /** Human-readable service name for invoice descriptions. Defaults to 'toll-booth'. */
   serviceName?: string
@@ -273,6 +278,7 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
   }
 
   function createPaymentApp(paymentConfig: PaymentAppConfig): Hono {
+    assertSecondCredit(paymentConfig.creditBothPayments, paymentConfig.storage)
     assertValidRootKey(paymentConfig.rootKey)
     const app = new Hono()
 
@@ -369,6 +375,8 @@ export function createHonoTollBooth(config: HonoTollBoothConfig): HonoTollBooth 
     // POST /cashu-redeem (optional)
     if (paymentConfig.cashuRedeem) {
       const cashuDeps: CashuRedeemDeps = {
+        backend: paymentConfig.backend,
+        creditBothPayments: paymentConfig.creditBothPayments,
         redeem: paymentConfig.cashuRedeem,
         storage: paymentConfig.storage,
       }

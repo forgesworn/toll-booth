@@ -2,8 +2,7 @@
 import { invoiceSecret } from './cashu-redeem.js'
 import type { LightningBackend, CreditTier } from '../types.js'
 import type { StorageBackend } from '../storage/interface.js'
-import { report } from './diagnostics.js'
-import { isValidLightningPreimage } from './preimage.js'
+import { checkIssuedInvoice, logBackendProblem } from './check-invoice.js'
 import { renderPaymentPage, renderErrorPage } from '../payment-page.js'
 import type { InvoiceStatusResult } from './types.js'
 
@@ -12,17 +11,6 @@ export interface InvoiceStatusDeps {
   storage: StorageBackend
   tiers?: CreditTier[]
   cashuEnabled?: boolean
-}
-
-const LOG_INTERVAL_MS = 60_000
-const lastLogged = { invoiceCheck: new WeakMap<LightningBackend, number>(), invoiceProof: new WeakMap<LightningBackend, number>() }
-
-/** Payment pages poll every few seconds, so log each problem at most once a minute per backend. */
-function log(problem: keyof typeof lastLogged, backend: LightningBackend): void {
-  const now = Date.now()
-  if (now - (lastLogged[problem].get(backend) ?? -Infinity) < LOG_INTERVAL_MS) return
-  lastLogged[problem].set(backend, now)
-  report(problem)
 }
 
 function hasPendingClaim({ storage, cashuEnabled }: InvoiceStatusDeps, paymentHash: string): boolean {
@@ -59,20 +47,13 @@ export async function handleInvoiceStatus(
   let checkFailed = false
   if (deps.backend) {
     try {
-      const status = await deps.backend.checkInvoice(paymentHash)
-      // The booth issued this invoice, so a backend that does not know it, or gives
-      // no clear answer, has not shown that it is unpaid
-      if (typeof status.paid !== 'boolean' || (!status.paid && status.notFound === true)) throw new Error('No payment status')
-      paid = status.paid
-      // Some backends return a blank or placeholder preimage. It makes no usable token, and
-      // must not hide the secret of a local settlement.
-      if (paid && isValidLightningPreimage(status.preimage, paymentHash)) preimage = status.preimage
+      ({ paid, preimage } = await checkIssuedInvoice(deps.backend, paymentHash))
     } catch {
       // Local settlement is still authoritative during a backend outage. An invoice issued
       // for Cashu alone has no BOLT11, so there is no Lightning payment to miss.
       if (invoice.bolt11) {
         checkFailed = true
-        log('invoiceCheck', deps.backend)
+        logBackendProblem('invoiceCheck', deps.backend)
       }
     }
   }
@@ -87,7 +68,7 @@ export async function handleInvoiceStatus(
   if (!paid && !settled && !deps.storage.getInvoiceForStatus(paymentHash, statusToken!)) {
     return { found: false, paid: false }
   }
-  if (deps.backend && paid && !preimage && !settled) log('invoiceProof', deps.backend)
+  if (deps.backend && paid && !preimage && !settled) logBackendProblem('invoiceProof', deps.backend)
   return {
     found: true, paid: paid || settled, invoice, preimage,
     tokenSuffix: preimage ?? (settled ? invoiceSecret(deps.storage, paymentHash) : undefined),

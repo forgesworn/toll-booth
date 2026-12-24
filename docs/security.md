@@ -151,7 +151,7 @@ This entire pipeline runs on every authenticated request. The cryptographic chec
 
 ### Lightning settlement
 
-Invoice payment is verified via the Lightning backend's `checkInvoice()` method. toll-booth credits the account only after the backend confirms payment. The preimage returned by the Lightning network serves as cryptographic proof.
+The preimage is the proof of payment. The account is credited when a request first presents a macaroon signed by the booth with the preimage that matches its payment hash. toll-booth does not ask the Lightning backend at that point. The payment page uses the backend's `checkInvoice()` method to learn that an invoice is paid and to get the preimage.
 
 ### Cashu redemption
 
@@ -163,6 +163,14 @@ Cashu ecash payments use a lease-based crash recovery system:
 4. **Recovery** - on startup, `recoverPendingClaims()` retries claims that were leased but never settled (crash between claim and settlement), one at a time. A `redeemCashu` call that never finishes holds up the rest, so give it a timeout.
 
 **Operator responsibility:** Your `redeemCashu` callback must be idempotent for the same `paymentHash`. If the process crashes after redeeming with the mint but before settling in toll-booth, recovery will call your callback again.
+
+### One invoice paid twice
+
+A payer may pay the same invoice with Cashu and Lightning, for example in two browser tabs. By default only the first payment is credited, because the booth cannot tell a second payment from a `redeemCashu` that melts the token into the booth's own invoice. With `creditBothPayments: true` both are credited, each once: the Lightning payment when its preimage is first used, and the Cashu token when its redemption finishes. A token is still not credited if its redemption fails or is interrupted and the payer uses the Lightning preimage before a retry succeeds, even if the mint has already taken the token.
+
+The setting is stored with each Cashu claim. If any attempt to redeem a claim ran without it, only the first payment of that invoice is credited. The same applies if the cleanup deleted an unfinished claim but was stopped before it deleted the invoice, and to every invoice issued before the upgrade that added the setting. If you turn the setting off, second credits that have not been used are withheld until you turn it on again.
+
+**Operator responsibility:** Set `creditBothPayments` only if `redeemCashu` never pays the booth's own invoice. If it does, the preimage of that one payment can be used for a second credit. Before you change this setting or the callback, let unfinished redemptions finish and stop every process that runs the old configuration.
 
 ### Settlement secrets
 
@@ -276,7 +284,7 @@ flowchart TD
 3. **Enable `strictPricing: true`** - prevents unpriced routes from bypassing billing
 4. **Configure proxy trust** - `trustProxy: true` behind a reverse proxy, or `getClientIp` for custom runtimes
 5. **Rate-limit `/create-invoice`** at your reverse proxy - each call creates a real Lightning invoice
-6. **Make `redeemCashu` idempotent** - crash recovery depends on it
+6. **Make `redeemCashu` idempotent** - crash recovery depends on it. If it pays the booth's own invoice, leave `creditBothPayments` off
 7. **Monitor event hooks** - use `onPayment`, `onRequest`, and `onChallenge` for anomaly detection
 8. **Check diagnostics and alerts** - monitor fixed failure messages. Keep payment identifiers, credentials, paths and event payloads out of general logs. Check the [operator guide](operations.md#diagnostics-and-reconciliation) before configuring alerts.
 
