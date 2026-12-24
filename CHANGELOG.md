@@ -1,3 +1,11 @@
+## 7.4.0 (2026-12-24)
+
+### Features
+
+- add BTCPay Server Lightning backend
+
+
+
 ## 7.3.0 (2026-12-24)
 
 ### Features
